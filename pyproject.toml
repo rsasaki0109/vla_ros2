@@ -44,6 +44,8 @@ openvla = [
 ]
 openpi = ["lerobot>=0.5.1,<0.6.0"]
 smolvla = ["lerobot[smolvla]>=0.5.1,<0.6.0"]
+# Client side only; build or download vla-server from github.com/VinRobotics/vla.cpp.
+vla-cpp = ["pyzmq>=24", "protobuf>=3.20", "tokenizers>=0.15"]
 playground = ["gradio>=4.0"]
 # VLM success detector (SmolVLM2). Use a separate env from [openvla], which pins
 # transformers 4.40.
@@ -52,6 +54,7 @@ groot = []
 # Optional: PyBullet sim used only by scripts/record_sim_demo.py (the README GIF).
 sim = ["pybullet>=3.2"]
 dev = [
+  "vla_ros2[vla-cpp]",
   "pytest",
   "pytest-cov",
   "ruff",
@@ -79,6 +82,7 @@ openvla = "vla_ros2.adapters.openvla:OpenVLAAdapter"
 pi0 = "vla_ros2.adapters.pi0:Pi0Adapter"
 smolvla = "vla_ros2.adapters.smolvla:SmolVLAAdapter"
 groot = "vla_ros2.adapters.groot:GR00TAdapter"
+vla-cpp = "vla_ros2.adapters.vla_cpp:VlaCppAdapter"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vla_ros2"]

@@ -183,6 +183,7 @@ adapters). `BaseVLA.predict(image=None, instruction=None, *, observation=None,
 | smolvla  | no                   | `[smolvla]`      | LeRobot SmolVLA; local CUDA path probed |
 | pi0      | no                   | `[openpi]`       | local disabled by default; `enable_local=True` |
 | groot    | no                   | —                | experimental placeholder; no inference ships |
+| vla-cpp  | no                   | `[vla-cpp]`      | SmolVLA GGUF via `vla-server` on localhost; no torch |
 
 ---
 
@@ -379,6 +380,9 @@ colcon test-result --verbose
 - Some adapter `metadata` strings are descriptive only and may drift.
 
 ## 12. Possible next steps
+- **vla.cpp backend**: the `vla_cpp` adapter works against `smolvla-libero-gguf` on CPU. Next:
+  convert the 20k SO-100 checkpoint and compare actions and latency with the PyTorch adapter
+  (`notes/2026-12-27_vla_cpp_adapter.md`), then Real-Time Chunking for `async_chunks`.
 - **VLM success detector on real frames**: SmolVLM2-500M/2.2B do not separate done vs
   not-done `svla_so100_stacking` frames (AUROC 0.11–0.67 on 3+3 frames, CPU). Next: run
   notebook 04 on a GPU with more episodes, larger VLMs (the adapter loads any

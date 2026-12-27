@@ -215,6 +215,37 @@ _BUILTINS: dict[str, AdapterInfo] = {
             ),
         },
     ),
+    "vla-cpp": AdapterInfo(
+        name="vla-cpp",
+        target="vla_ros2.adapters.vla_cpp:VlaCppAdapter",
+        experimental=True,
+        description="SmolVLA GGUF served by a vla.cpp vla-server on this machine.",
+        install_hint='pip install "vla_ros2[vla-cpp]"',
+        metadata={
+            "upstream_project": "vla.cpp (VinRobotics)",
+            "default_checkpoint": "chosen when starting vla-server",
+            "family": "LeRobot policy",
+            "compare_role": "SmolVLA without PyTorch on the robot",
+            "input_requirements": (
+                "one image per image_keys entry",
+                "natural language instruction",
+                "robot state",
+            ),
+            "output": "action chunk in checkpoint units",
+            "action_space": "custom",
+            "action_shape": "set by action_dim",
+            "control_hz": "policy/robot dependent",
+            "action_chunks": "always",
+            "proprioception": "required",
+            "local_runtime": "supported; needs a running vla-server on localhost",
+            "dependency_profile": "pyzmq, protobuf, tokenizers, vla-server binary",
+            "license_caveat": "external project and checkpoint licenses apply",
+            "verification": (
+                "Checked on CPU against vla-server with vrfai/smolvla-libero-gguf. "
+                "This is not a robot task-success claim."
+            ),
+        },
+    ),
     "groot": AdapterInfo(
         name="groot",
         target="vla_ros2.adapters.groot:GR00TAdapter",

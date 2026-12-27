@@ -173,6 +173,7 @@ ros2/vla_ros2_msgs/   ROS2 messages: VLAAction, VLAActionChunk, VLAStatus, VLAIn
 pip install -e .                 # core runtime + minimal CLI
 pip install -e ".[openvla]"      # + OpenVLA dependencies
 pip install -e ".[smolvla]"      # + SmolVLA (LeRobot) dependencies
+pip install -e ".[vla-cpp]"      # + client for a local vla.cpp server (no PyTorch)
 pip install -e ".[playground]"   # + Gradio browser playground
 pip install -e ".[vlm]"          # + SmolVLM2 success detector
 pip install -e ".[dev]"          # + test/lint tooling
@@ -228,6 +229,34 @@ see [ros2/SIM.md](ros2/SIM.md).
 | out | `/vla/status` | `vla_ros2_msgs/VLAStatus` |
 | out | `/vla/task_status` | `vla_ros2_msgs/VLATaskStatus` (VLM success detector, optional) |
 | out | `/diagnostics` | `diagnostic_msgs/DiagnosticArray` |
+
+### SmolVLA without PyTorch (vla.cpp, experimental)
+
+The `vla_cpp` adapter sends observations to a [vla.cpp](https://github.com/VinRobotics/vla.cpp)
+`vla-server` running a SmolVLA GGUF **on the same machine**; addresses on other hosts are
+refused. Only SmolVLA is supported.
+
+```bash
+pip install -e ".[vla-cpp]"
+
+# vla-server comes from a vla.cpp release or build. Its default bind address is every
+# network interface, with no authentication, so bind it to localhost.
+vla-server --bind tcp://127.0.0.1:5555 -hf vrfai/smolvla-libero-gguf
+
+ros2 run vla_ros2 vla_runtime_node --ros-args \
+  -p model_name:=vla_cpp -p async_chunks:=true -p control_hz:=10.0 \
+  -p "model_kwargs_json:='{\"action_dim\": 7, \"state_dim\": 8, \"state_key\": \"joint_position\"}'"
+```
+
+- `action_dim` and `state_dim` are the checkpoint's real sizes. `vla-server` prints them at
+  startup (`real_state_dim=8 real_action_dim=7`).
+- `state_key: joint_position` passes `/joint_states` through unchanged. Order and units must
+  match the training data; nothing is converted.
+- The node has one camera, sent as `primary`. From Python, pass `image_keys` in the
+  checkpoint's camera order.
+
+Checked on a 4-core CPU with `smolvla-libero-gguf`: about 3.5–4.5 s per 50-step chunk with
+two images. Details: [`notes/2026-12-27_vla_cpp_adapter.md`](notes/2026-12-27_vla_cpp_adapter.md).
 
 ### Async chunk execution
 
