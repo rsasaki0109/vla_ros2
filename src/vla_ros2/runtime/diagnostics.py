@@ -61,6 +61,7 @@ class RuntimeDiagnostics:
     instruction_age_sec: float | None
     note: str | None = None
     schema_version: str = DIAGNOSTICS_SCHEMA_VERSION
+    rejected_predictions: int = 0
 
     @classmethod
     def from_parts(
@@ -100,6 +101,7 @@ class RuntimeDiagnostics:
             image_age_sec=watchdog.image_age_sec,
             instruction_age_sec=watchdog.instruction_age_sec,
             note=note,
+            rejected_predictions=clip_guard.rejected_predictions,
         )
 
     def to_dict(self) -> dict[str, object]:
@@ -117,6 +119,7 @@ class RuntimeDiagnostics:
             "clipped_actions": self.clipped_actions,
             "clipped_elements": self.clipped_elements,
             "total_elements": self.total_elements,
+            "rejected_predictions": self.rejected_predictions,
             "action_clip_rate": self.action_clip_rate,
             "element_clip_rate": self.element_clip_rate,
             "watchdog_ok": self.watchdog_ok,
@@ -165,6 +168,7 @@ class RuntimeDiagnostics:
             instruction_age_sec=_opt_float("instruction_age_sec"),
             note=_opt_str("note"),
             schema_version=str(version),
+            rejected_predictions=int(str(payload.get("rejected_predictions", 0))),
         )
 
     def to_key_values(self) -> list[tuple[str, str]]:
@@ -187,6 +191,7 @@ class RuntimeDiagnostics:
             ("clipped_actions", str(self.clipped_actions)),
             ("clipped_elements", str(self.clipped_elements)),
             ("total_elements", str(self.total_elements)),
+            ("rejected_predictions", str(self.rejected_predictions)),
             ("action_clip_rate", f"{self.action_clip_rate:.4f}"),
             ("element_clip_rate", f"{self.element_clip_rate:.4f}"),
             ("watchdog_ok", str(self.watchdog_ok)),
@@ -262,6 +267,7 @@ def diagnostics_from_key_values(
         instruction_age_sec=_opt_float("instruction_age_sec"),
         note=_opt_str("note"),
         schema_version=str(data.get("schema_version", DIAGNOSTICS_SCHEMA_VERSION)),
+        rejected_predictions=int(data.get("rejected_predictions", "0") or "0"),
     )
 
 
@@ -331,6 +337,7 @@ def format_diagnostics_markdown(
         f"| Pending inference | {record.pending_inference} |",
         f"| Actions seen | {record.total_actions} |",
         f"| Clipped actions | {record.clipped_actions} |",
+        f"| Rejected predictions (non-finite) | {record.rejected_predictions} |",
         f"| Action clip rate | {record.action_clip_rate:.2%} |",
         f"| Element clip rate | {record.element_clip_rate:.2%} |",
         f"| Watchdog | {watchdog} |",

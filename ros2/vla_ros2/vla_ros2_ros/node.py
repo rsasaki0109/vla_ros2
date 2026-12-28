@@ -465,12 +465,11 @@ class VLARuntimeNode(Node):
 
     def _handle_prediction(self, future: Future[VLAAction | VLAActionChunk]) -> None:
         try:
-            prediction = future.result()
+            prediction = self._prepare_prediction(future.result())
         except Exception as exc:
             self._status_text = f"inference error: {exc}"
             self.get_logger().error(self._status_text)
             return
-        prediction = self._prepare_prediction(prediction)
         if self.params.dry_run and not self.params.publish_actions_in_dry_run:
             self._status_text = "dry_run: action suppressed"
             return
@@ -508,6 +507,7 @@ class VLARuntimeNode(Node):
         self, prediction: VLAAction | VLAActionChunk
     ) -> VLAAction | VLAActionChunk:
         if not self.params.clip_actions:
+            self._clip_guard.check_finite(prediction)
             return prediction
         # Delegate the safety-critical clamp to the pure, unit-tested guard so the node
         # and the core share one implementation, one clip-rate definition, and one set of
@@ -545,6 +545,7 @@ class VLARuntimeNode(Node):
                     "stale_instruction_timeout_sec": self.params.stale_instruction_timeout_sec,
                     "clip_actions": self.params.clip_actions,
                     "clipped_actions": self._clip_guard.clipped_actions,
+                    "rejected_predictions": self._clip_guard.rejected_predictions,
                     "image_age_sec": self._age_sec(self._latest_image_received_at),
                     "instruction_age_sec": self._age_sec(self._latest_instruction_received_at),
                     "pending_inference": self._pending is not None,

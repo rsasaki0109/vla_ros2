@@ -286,6 +286,8 @@ the test now uses 20-step chunks.
 
 - `dry_run` defaults to `true`; actions are not published until you opt in.
 - An action-clip guard bounds every action to `[action_low, action_high]`.
+- A prediction with a NaN or infinite value is not published. It is logged as an
+  error and counted as `rejected_predictions` in `/vla/status` and `/diagnostics`.
 - A watchdog flags stale/missing images and instructions and downgrades status.
 
 ## VLM success detector (optional)

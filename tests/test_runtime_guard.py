@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from vla_ros2.core.types import ActionSpec, VLAAction, VLAActionChunk
 from vla_ros2.runtime.guard import (
     ActionClipGuard,
+    NonFiniteActionError,
     WatchdogConfig,
     clip_action_report,
     evaluate_watchdog,
@@ -71,6 +73,36 @@ def test_clip_guard_handles_chunks() -> None:
     assert guard.total_actions == 2
     assert guard.clipped_actions == 2
     assert result.metadata["clip_actions"] is True
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("bounds", [None, (1.0, 1.0, 1.0)])
+def test_non_finite_action_is_rejected(bad: float, bounds: tuple[float, ...] | None) -> None:
+    low = None if bounds is None else tuple(-value for value in bounds)
+    with pytest.raises(NonFiniteActionError, match="dim_1"):
+        clip_action_report(_action([0.0, bad, 0.0], low=low, high=bounds))
+
+
+def test_rejected_action_stays_out_of_clip_counters() -> None:
+    guard = ActionClipGuard()
+    guard.clip(_action([2.0, 0.0, 0.0]))
+    with pytest.raises(NonFiniteActionError):
+        guard.clip(_action([float("nan"), 0.0, 0.0]))
+
+    assert guard.rejected_predictions == 1
+    assert guard.total_actions == 1
+    assert guard.clipped_actions == 1
+    assert guard.total_elements == 3
+
+
+def test_chunk_with_one_non_finite_step_is_rejected_whole() -> None:
+    guard = ActionClipGuard()
+    chunk = VLAActionChunk(actions=[_action([2.0, 0.0, 0.0]), _action([0.0, float("nan"), 0.0])])
+    with pytest.raises(NonFiniteActionError):
+        guard.clip(chunk)
+
+    assert guard.rejected_predictions == 1
+    assert guard.total_actions == 0
 
 
 def test_watchdog_waits_for_image_when_required() -> None:
