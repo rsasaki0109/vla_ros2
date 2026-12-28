@@ -255,3 +255,24 @@ def test_native_records_skip_non_schema_and_filter_by_name() -> None:
         diagnostics_from_key_values(dict(record.to_key_values()))
     ]
     assert native_records_from_diagnostics_payload(payload, status_name="missing") == []
+
+
+def test_rejected_predictions_survive_every_round_trip() -> None:
+    guard = ActionClipGuard()
+    with pytest.raises(ValueError, match="non-finite"):
+        guard.clip(_action([float("nan"), 0.0, 0.0]))
+    record = RuntimeDiagnostics.from_parts(
+        model="dummy",
+        status_text="ready",
+        level="ok",
+        clip_guard=guard,
+        watchdog=evaluate_watchdog(image_age_sec=0.1, instruction_age_sec=0.1),
+        last_latency_ms=None,
+        avg_latency_ms=None,
+    )
+
+    assert record.rejected_predictions == 1
+    assert RuntimeDiagnostics.from_dict(record.to_dict()) == record
+    assert diagnostics_from_key_values(record.to_key_values()).rejected_predictions == 1
+    older = {k: v for k, v in record.to_dict().items() if k != "rejected_predictions"}
+    assert RuntimeDiagnostics.from_dict(older).rejected_predictions == 0

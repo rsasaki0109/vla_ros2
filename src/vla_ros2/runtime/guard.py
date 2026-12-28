@@ -5,6 +5,9 @@ are deliberately free of ROS2/numpy-runtime side effects beyond array math so th
 unit-tested directly and reused by the ROS2 node. The core never actuates motors; these
 guards only shape/flag the action stream and report counters for diagnostics/JSONL.
 
+- Actions holding NaN or infinity are rejected with ``NonFiniteActionError``. No value can
+  stand in for them in every action space: zero is a pose for joint positions, and repeating
+  a delta keeps the arm moving. Rejected actions stay out of the clip counters.
 - Action clipping clamps each action to the adapter's declared ``low``/``high`` (or a
   configured override) and reports a per-element and per-action clip rate.
 - The staleness watchdog flags stale image/instruction inputs from their ages, returning
@@ -19,6 +22,23 @@ import numpy as np
 from numpy.typing import NDArray
 
 from vla_ros2.core.types import ActionSpec, VLAAction, VLAActionChunk
+
+
+class NonFiniteActionError(ValueError):
+    """Raised when a policy returns an action that holds NaN or infinity."""
+
+
+def require_finite_action(action: VLAAction) -> None:
+    """Raise ``NonFiniteActionError`` naming the non-finite elements of ``action``."""
+
+    bad = np.flatnonzero(~np.isfinite(action.to_numpy().reshape(-1)))
+    if bad.size == 0:
+        return
+    names = action.spec.names
+    labels = ", ".join(names[i] if names else f"dim_{i}" for i in bad)
+    step = "" if action.chunk_index is None else f" at chunk step {action.chunk_index}"
+    msg = f"non-finite action rejected{step}: {labels}"
+    raise NonFiniteActionError(msg)
 
 
 @dataclass(frozen=True)
@@ -62,8 +82,12 @@ def clip_action_report(
     action_low: tuple[float, ...] | None = None,
     action_high: tuple[float, ...] | None = None,
 ) -> ClipReport:
-    """Clip an action to its bounds and report how many elements were clamped."""
+    """Clip an action to its bounds and report how many elements were clamped.
 
+    Raises ``NonFiniteActionError`` if the action holds NaN or infinity.
+    """
+
+    require_finite_action(action)
     flat_size = int(action.data.size)
     low = _resolve_bound(action.spec, bound="low", override=action_low, flat_size=flat_size)
     high = _resolve_bound(action.spec, bound="high", override=action_high, flat_size=flat_size)
@@ -102,6 +126,18 @@ class ActionClipGuard:
     clipped_actions: int = 0
     clipped_elements: int = 0
     total_elements: int = 0
+    rejected_predictions: int = 0
+
+    def check_finite(self, prediction: VLAAction | VLAActionChunk) -> None:
+        """Reject a prediction, as a whole, if any of its actions is non-finite."""
+
+        actions = prediction.actions if isinstance(prediction, VLAActionChunk) else [prediction]
+        try:
+            for action in actions:
+                require_finite_action(action)
+        except NonFiniteActionError:
+            self.rejected_predictions += 1
+            raise
 
     def _clip_one(self, action: VLAAction) -> VLAAction:
         report = clip_action_report(
@@ -115,8 +151,13 @@ class ActionClipGuard:
         return report.action
 
     def clip(self, prediction: VLAAction | VLAActionChunk) -> VLAAction | VLAActionChunk:
-        """Clip an action or every action in a chunk, updating the counters."""
+        """Clip an action or every action in a chunk, updating the counters.
 
+        A prediction with a non-finite action raises ``NonFiniteActionError`` and only
+        increments ``rejected_predictions``.
+        """
+
+        self.check_finite(prediction)
         if isinstance(prediction, VLAActionChunk):
             clipped = [self._clip_one(action) for action in prediction.actions]
             return VLAActionChunk(
@@ -139,6 +180,7 @@ class ActionClipGuard:
             "clipped_actions": self.clipped_actions,
             "clipped_elements": self.clipped_elements,
             "total_elements": self.total_elements,
+            "rejected_predictions": self.rejected_predictions,
             "action_clip_rate": self.action_clip_rate,
             "element_clip_rate": self.element_clip_rate,
         }

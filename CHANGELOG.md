@@ -14,6 +14,11 @@ to `vla_ros2`.
   messages `vla_ros2_msgs`).
 - CLI reduced to a minimal off-robot sanity tool: `vla-ros2 list` / `predict`.
 
+### Fixed
+
+- Predictions with a NaN or infinite value are rejected instead of published, and
+  counted as `rejected_predictions` in `/vla/status` and `/diagnostics` (#22).
+
 ### Removed
 
 - `benchmark/`, `compare/`, `demo/`, `docs/` packages and all generated report
