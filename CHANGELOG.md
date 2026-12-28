@@ -8,6 +8,11 @@ Refocused the project from the broad `vla_zoo` runtime/benchmark/adapter hub
 into a ROS2-native on-robot VLA runtime, and renamed the package and repository
 to `vla_ros2`.
 
+### Added
+
+- `vla_cpp` adapter: SmolVLA through a local vla.cpp `vla-server`, without PyTorch
+  (`pip install "vla_ros2[vla-cpp]"`).
+
 ### Changed
 
 - Renamed package `vla_zoo` -> `vla_ros2` (ROS2 module `vla_ros2_ros`,
