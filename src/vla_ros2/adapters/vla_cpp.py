@@ -68,6 +68,8 @@ def _messages() -> tuple[Any, Any]:
             ("images", 1, field_type.TYPE_MESSAGE, True),
             ("lang_tokens", 2, field_type.TYPE_INT32, True),
             ("state", 3, field_type.TYPE_FLOAT, True),
+            # Not sent by the adapter; scripts/compare_smolvla_backends.py fixes it.
+            ("noise", 4, field_type.TYPE_FLOAT, True),
             ("request_id", 5, field_type.TYPE_UINT64, False),
         ),
         "PredictResponse": (

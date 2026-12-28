@@ -24,6 +24,11 @@ from vla_ros2.eval_offline import evaluate_offline, iter_lerobot_frames
 
 DEFAULT_DATASET = "lerobot/svla_so100_stacking"
 DEFAULT_PRETRAINED = "lerobot/smolvla_base"
+# smolvla_base calls its cameras camera1..3. Fine-tuned checkpoints store their own renames.
+BASE_RENAME_MAP = {
+    "observation.images.top": "observation.images.camera1",
+    "observation.images.wrist": "observation.images.camera2",
+}
 
 
 def _fmt(values: tuple[float, ...]) -> str:
@@ -39,9 +44,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--stride", type=int, default=60, help="evaluate every Nth frame")
     parser.add_argument("--horizon", type=int, default=50, help="recorded actions to compare")
     parser.add_argument("--max-frames", type=int, default=None, help="per episode")
+    parser.add_argument(
+        "--rename-map",
+        type=json.loads,
+        default=None,
+        help="JSON of dataset camera -> checkpoint camera (default: the checkpoint's own)",
+    )
     parser.add_argument("--device", default="auto")
     parser.add_argument("--out", type=Path, default=None, help="write results as JSON")
     args = parser.parse_args(argv)
+
+    rename_map = args.rename_map
+    if rename_map is None and args.pretrained == DEFAULT_PRETRAINED:
+        rename_map = BASE_RENAME_MAP
+    options = {}
+    if rename_map is not None:
+        options["preprocessor_overrides"] = {
+            "rename_observations_processor": {"rename_map": rename_map}
+        }
 
     start = time.perf_counter()
     model = load_model(
@@ -49,6 +69,7 @@ def main(argv: list[str] | None = None) -> int:
         pretrained=args.pretrained,
         device=args.device,
         return_action_chunk=True,
+        **options,
     )
     load_sec = time.perf_counter() - start
     frames = iter_lerobot_frames(

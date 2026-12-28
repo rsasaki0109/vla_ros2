@@ -254,6 +254,9 @@ ros2 run vla_ros2 vla_runtime_node --ros-args \
   match the training data; nothing is converted.
 - The node has one camera, sent as `primary`. From Python, pass `image_keys` in the
   checkpoint's camera order.
+- `scripts/compare_smolvla_backends.py` compares its actions with the PyTorch adapter on
+  recorded frames. On two public checkpoints the mean difference was about 0.01 action std
+  ([note](notes/2026-12-27_vla_cpp_adapter.md)).
 
 Checked on a 4-core CPU with `smolvla-libero-gguf`: about 3.5–4.5 s per 50-step chunk with
 two images. Details: [`notes/2026-12-27_vla_cpp_adapter.md`](notes/2026-12-27_vla_cpp_adapter.md).
