@@ -9,4 +9,7 @@ vla_controller_bridge_node:
     enable_actuation: false
     publish_parsed: true
     publish_cmd_vel: false
+    # Send one zero Twist after this long without an action; 0 disables. Keep it above
+    # the interval between actions, or motion will stutter.
+    cmd_vel_timeout_sec: 1.0
     log_every_n: 5

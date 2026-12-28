@@ -8,6 +8,7 @@ forwarding behind a second interlock (`enable_actuation`).
 from __future__ import annotations
 
 import json
+from time import monotonic
 
 import rclpy
 from geometry_msgs.msg import Twist
@@ -52,6 +53,7 @@ class VLAControllerBridgeNode(Node):
         self.declare_parameter("enable_actuation", False)
         self.declare_parameter("publish_parsed", True)
         self.declare_parameter("publish_cmd_vel", False)
+        self.declare_parameter("cmd_vel_timeout_sec", 1.0)
         self.declare_parameter("log_every_n", 5)
 
         self._action_topic = str(self.get_parameter("action_topic").value)
@@ -61,6 +63,8 @@ class VLAControllerBridgeNode(Node):
         self._publish_parsed = _bool_param(self.get_parameter("publish_parsed").value)
         self._publish_cmd_vel = _bool_param(self.get_parameter("publish_cmd_vel").value)
         self._log_every_n = max(1, int(self.get_parameter("log_every_n").value))
+        self._cmd_vel_timeout = float(self.get_parameter("cmd_vel_timeout_sec").value)
+        self._last_twist_at: float | None = None  # None: nothing to stop
         self._received = 0
 
         self._parsed_pub = (
@@ -77,6 +81,8 @@ class VLAControllerBridgeNode(Node):
             self._action_cb,
             action_qos(10),
         )
+        if self._cmd_vel_pub is not None and self._cmd_vel_timeout > 0:
+            self.create_timer(min(0.05, self._cmd_vel_timeout / 2), self._stop_if_stale)
         self.get_logger().info(
             "vla_controller_bridge_node listening on "
             f"{self._action_topic}; actuation="
@@ -124,6 +130,21 @@ class VLAControllerBridgeNode(Node):
             return
         if self._cmd_vel_pub is not None:
             self._cmd_vel_pub.publish(twist)
+            self._last_twist_at = monotonic()
+
+    def _stop_if_stale(self) -> None:
+        """Send one zero Twist when actions stop, so the last velocity does not persist."""
+
+        if self._cmd_vel_pub is None or self._last_twist_at is None:
+            return
+        if monotonic() - self._last_twist_at <= self._cmd_vel_timeout:
+            return
+        self._cmd_vel_pub.publish(Twist())
+        self._last_twist_at = None
+        self.get_logger().warning(
+            f"no action for {self._cmd_vel_timeout:g} s; sent a zero Twist on "
+            f"{self._cmd_vel_topic}"
+        )
 
 
 def main(args: list[str] | None = None) -> None:

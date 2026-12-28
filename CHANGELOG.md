@@ -15,6 +15,8 @@ to `vla_ros2`.
 
 ### Changed
 
+- `vla_controller_bridge_node` sends a zero `Twist` when no action arrives for
+  `cmd_vel_timeout_sec` (default 1.0); the last velocity used to stay in force.
 - Renamed package `vla_zoo` -> `vla_ros2` (ROS2 module `vla_ros2_ros`,
   messages `vla_ros2_msgs`).
 - CLI reduced to a minimal off-robot sanity tool: `vla-ros2 list` / `predict`.
