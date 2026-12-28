@@ -12,6 +12,7 @@ to `vla_ros2`.
 
 - `vla_cpp` adapter: SmolVLA through a local vla.cpp `vla-server`, without PyTorch
   (`pip install "vla_ros2[vla-cpp]"`).
+- `scripts/compare_smolvla_backends.py`: compare `vla_cpp` with the PyTorch adapter.
 
 ### Changed
 
