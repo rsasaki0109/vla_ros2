@@ -222,7 +222,10 @@ ros2 launch vla_ros2 bringup_phase_c.launch.py params_file:=/path/to/my_robot.ya
 `vla_controller_bridge_node` subscribes to `/vla/action`, logs/publishes parsed fields on
 `/vla/bridge/parsed`, and stays non-actuating until `enable_actuation:=true`. Optional
 `publish_cmd_vel:=true` maps `eef_delta` to `geometry_msgs/Twist` on `/cmd_vel` — only use
-when your stack expects that and E-stop is verified.
+when your stack expects that and E-stop is verified. If no action arrives for
+`cmd_vel_timeout_sec` (default 1.0) the bridge sends one zero `Twist`. Set it above the
+interval between your actions; `0` turns it off. This does not replace a timeout in the
+base driver: nothing is sent if the bridge itself dies.
 
 Config: `vla_ros2/config/controller_bridge.example.yaml`
 
