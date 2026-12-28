@@ -25,8 +25,9 @@
 - `vla-server` の既定の待ち受けは `tcp://*:5555` で認証なし。`--bind tcp://127.0.0.1:5555` を付ける。
 - `tokenizers` 1.0 で `encode` が `compile()` の戻り値に移った。0.23.3 と 1.0.1 の両方で確認。
 
-## vla.cpp への貢献候補
+## 既知の警告
 
-- `vla-server` の起動時ウォームアップが SmolVLA では必ず失敗する
-  (`image view is 224x224, expected 512x512`)。`warm_up()` が 224x224 固定のため。
-  失敗しても起動はするが、最初のリクエストがカーネルのコンパイル時間を負う (GPU での影響は未測定)。
+- SmolVLA では `vla-server` の起動時に `image view is 224x224, expected 512x512` と
+  `warmup predict failed` が出る。ウォームアップ用の合成画像が 224x224 固定のためで、サーバーは
+  そのまま使える。CPU では最初のリクエストも遅くならなかった (GPU は未測定)。
+- `--warmup 0` を付けるとウォームアップを省き、警告も出ない。
