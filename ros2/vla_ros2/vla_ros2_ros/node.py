@@ -16,7 +16,12 @@ from vla_ros2_msgs.msg import VLAInstruction as VLAInstructionMsg
 from vla_ros2_msgs.msg import VLAStatus as VLAStatusMsg
 
 from vla_ros2 import load_model
-from vla_ros2.core.types import VLAAction, VLAActionChunk, VLAObservation
+from vla_ros2.core.types import (
+    ChunkContinuation,
+    VLAAction,
+    VLAActionChunk,
+    VLAObservation,
+)
 from vla_ros2.runtime.chunking import ActionChunkBuffer, refill_threshold
 from vla_ros2.runtime.diagnostics import RuntimeDiagnostics
 from vla_ros2.runtime.guard import (
@@ -48,6 +53,7 @@ class VLARuntimeNode(Node):
         self._chunk_buffer = ActionChunkBuffer()
         self._tick_index = 0
         self._pending_observed_tick = 0
+        self._discard_pending = False
         self._latencies_ms: list[float] = []
         self._dropped_frames = 0
         self._status_text = "starting"
@@ -72,6 +78,11 @@ class VLARuntimeNode(Node):
                 raise ValueError(msg)
             model_kwargs.update(extra)
         self.model = load_model(self.params.model_name, runtime=self.params.runtime, **model_kwargs)
+        if self.params.rtc_overlap_steps > 0 and not (
+            self.params.async_chunks and self.model.supports_rtc
+        ):
+            msg = "rtc_overlap_steps needs async_chunks and a model that supports it"
+            raise ValueError(msg)
 
         self.create_subscription(Image, self.params.image_topic, self._image_cb, image_qos())
         self._create_instruction_subscription()
@@ -167,6 +178,9 @@ class VLARuntimeNode(Node):
             # Request the next chunk when this many actions remain; -1 = derive from
             # measured inference latency.
             "chunk_refill_steps": -1,
+            # Real-Time Chunking: request the next chunk this many steps earlier and let
+            # it continue the current plan, so the action does not jump. 0 = off.
+            "rtc_overlap_steps": 0,
             # Extra adapter kwargs as a JSON object, e.g. '{"chunk_size": 10}'.
             "model_kwargs_json": "",
         }
@@ -221,6 +235,7 @@ class VLARuntimeNode(Node):
             unnorm_key=str(value("unnorm_key")),
             async_chunks=as_bool("async_chunks"),
             chunk_refill_steps=int(value("chunk_refill_steps")),
+            rtc_overlap_steps=int(value("rtc_overlap_steps")),
             model_kwargs_json=str(value("model_kwargs_json") or ""),
         )
 
@@ -255,7 +270,9 @@ class VLARuntimeNode(Node):
         source: str,
     ) -> None:
         if text != self._latest_instruction:
-            self._chunk_buffer.clear()  # actions planned for the old instruction
+            # Drop actions planned for the old instruction, in the buffer and in flight.
+            self._chunk_buffer.clear()
+            self._discard_pending = self.params.async_chunks and self._pending is not None
         self._latest_instruction = text
         self._latest_instruction_task_id = task_id
         self._latest_instruction_metadata = metadata
@@ -337,13 +354,17 @@ class VLARuntimeNode(Node):
         self._publish_status()
         self._publish_diagnostics()
 
+    def _avg_latency_ms(self) -> float | None:
+        return sum(self._latencies_ms) / len(self._latencies_ms) if self._latencies_ms else None
+
     def _chunk_refill_threshold(self) -> int:
         if self.params.chunk_refill_steps >= 0:
             return self.params.chunk_refill_steps
-        avg_latency = (
-            sum(self._latencies_ms) / len(self._latencies_ms) if self._latencies_ms else None
+        return refill_threshold(
+            avg_latency_ms=self._avg_latency_ms(),
+            control_hz=self.params.control_hz,
+            margin_steps=max(1, self.params.rtc_overlap_steps),
         )
-        return refill_threshold(avg_latency_ms=avg_latency, control_hz=self.params.control_hz)
 
     def _tick_async(self) -> None:
         """One action per tick from the chunk buffer; infer the next chunk ahead of time."""
@@ -351,12 +372,14 @@ class VLARuntimeNode(Node):
         if self._pending is not None and self._pending.done():
             future = self._pending
             self._pending = None
+            discard, self._discard_pending = self._discard_pending, False
+            prediction = None
             try:
                 prediction = self._prepare_prediction(future.result())
             except Exception as exc:
                 self._status_text = f"inference error: {exc}"
                 self.get_logger().error(self._status_text)
-            else:
+            if prediction is not None and not discard:
                 self._chunk_buffer.push(
                     prediction,
                     observed_tick=self._pending_observed_tick,
@@ -402,8 +425,15 @@ class VLARuntimeNode(Node):
             except Exception as exc:
                 observation_error = f"waiting for valid observation: {exc}"
             else:
+                previous = None
+                if self.params.rtc_overlap_steps > 0:
+                    previous = self._chunk_buffer.continuation(
+                        avg_latency_ms=self._avg_latency_ms(),
+                        control_hz=self.params.control_hz,
+                        overlap_steps=self.params.rtc_overlap_steps,
+                    )
                 self._pending_observed_tick = self._tick_index
-                self._pending = self._executor.submit(self._predict_timed, observation)
+                self._pending = self._executor.submit(self._predict_timed, observation, previous)
 
         action = self._chunk_buffer.pop()
         if action is None:
@@ -454,9 +484,15 @@ class VLARuntimeNode(Node):
             },
         )
 
-    def _predict_timed(self, observation: VLAObservation) -> VLAAction | VLAActionChunk:
+    def _predict_timed(
+        self, observation: VLAObservation, previous: ChunkContinuation | None = None
+    ) -> VLAAction | VLAActionChunk:
         start = perf_counter()
-        action = self.model.predict(observation=observation)
+        action = (
+            self.model.predict(observation=observation)
+            if previous is None
+            else self.model.predict_continuation(observation, previous)
+        )
         latency = (perf_counter() - start) * 1000.0
         self._latencies_ms.append(latency)
         if len(self._latencies_ms) > 100:

@@ -12,6 +12,8 @@ to `vla_ros2`.
 
 - `vla_cpp` adapter: SmolVLA through a local vla.cpp `vla-server`, without PyTorch
   (`pip install "vla_ros2[vla-cpp]"`).
+- Real-Time Chunking for `async_chunks` (`rtc_overlap_steps`, off by default) with `vla_cpp`
+  and `smolvla`: a new chunk continues the plan being executed instead of jumping.
 - `scripts/compare_smolvla_backends.py`: compare `vla_cpp` with the PyTorch adapter.
 
 ### Changed
@@ -24,6 +26,8 @@ to `vla_ros2`.
 
 ### Fixed
 
+- `async_chunks`: a chunk still being inferred when the instruction changes is dropped. It
+  used to be executed for the new instruction.
 - `smolvla` / `pi0`: a camera with no matching image is now left out, as in training.
   It used to receive a copy of the first image, and a checkpoint's own camera renames
   (`top` -> `camera1`) were ignored, so the wrist image could be dropped. The option

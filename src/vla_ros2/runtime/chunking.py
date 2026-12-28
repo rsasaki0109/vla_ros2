@@ -7,6 +7,11 @@ A chunk inferred from an observation taken ``k`` ticks ago starts ``k`` steps in
 because those steps are already in the past (latency compensation). Continuous
 output therefore needs chunks of at least twice the inference latency in ticks:
 the first half goes stale in flight, the second half covers the next inference.
+
+Each chunk is a fresh sample, so the action can jump where one replaces another.
+Real-Time Chunking (https://www.physicalintelligence.company/research/real_time_chunking)
+passes the unexecuted actions to the policy, which holds the new chunk to them for the
+inference latency and fades that pull out over some overlap steps.
 """
 
 from __future__ import annotations
@@ -14,7 +19,9 @@ from __future__ import annotations
 import math
 from collections import deque
 
-from vla_ros2.core.types import VLAAction, VLAActionChunk
+import numpy as np
+
+from vla_ros2.core.types import ChunkContinuation, VLAAction, VLAActionChunk
 
 
 def refill_threshold(
@@ -43,6 +50,20 @@ class ActionChunkBuffer:
 
     def needs_refill(self, threshold: int) -> bool:
         return self.remaining <= threshold
+
+    def continuation(
+        self, *, avg_latency_ms: float | None, control_hz: float, overlap_steps: int
+    ) -> ChunkContinuation | None:
+        """What the next chunk should continue; call before popping this tick's action."""
+
+        if not self._actions or avg_latency_ms is None:
+            return None
+        delay = math.ceil(avg_latency_ms / 1000.0 * control_hz)
+        return ChunkContinuation(
+            actions=np.stack([np.asarray(action.data, np.float32) for action in self._actions]),
+            inference_delay=min(delay, self.remaining),
+            execution_horizon=min(delay + overlap_steps, self.remaining),
+        )
 
     def push(
         self,

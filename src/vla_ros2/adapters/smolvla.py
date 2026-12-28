@@ -8,7 +8,14 @@ import numpy as np
 
 from vla_ros2.core.errors import MissingDependencyError
 from vla_ros2.core.model import VLAAdapter
-from vla_ros2.core.types import ActionSpace, ActionSpec, VLAAction, VLAActionChunk, VLAObservation
+from vla_ros2.core.types import (
+    ActionSpace,
+    ActionSpec,
+    ChunkContinuation,
+    VLAAction,
+    VLAActionChunk,
+    VLAObservation,
+)
 
 DEFAULT_PRETRAINED = "lerobot/smolvla_base"
 
@@ -339,13 +346,56 @@ class SmolVLAAdapter(VLAAdapter):
         except Exception:
             return action
 
-    def predict_observation(self, observation: VLAObservation) -> VLAAction | VLAActionChunk:
-        frame, conversion_metadata = self._build_frame(observation)
-        batch = self.preprocess(frame)
+    @property
+    def supports_rtc(self) -> bool:
+        return self.return_action_chunk
 
-        with self._torch.inference_mode():
+    def predict_continuation(
+        self, observation: VLAObservation, previous: ChunkContinuation
+    ) -> VLAActionChunk:
+        if not self.supports_rtc:
+            msg = "Real-Time Chunking needs return_action_chunk=True"
+            raise ValueError(msg)
+        chunk = self._predict(observation, previous)
+        assert isinstance(chunk, VLAActionChunk)
+        return chunk
+
+    def predict_observation(self, observation: VLAObservation) -> VLAAction | VLAActionChunk:
+        return self._predict(observation, None)
+
+    def _enable_rtc(self) -> None:
+        config = self.policy.config
+        if getattr(config.rtc_config, "enabled", False):
+            return
+        from lerobot.policies.rtc.configuration_rtc import RTCConfig
+
+        # Guidance runs with autograd on; the weights need no gradients.
+        self.policy.requires_grad_(False)
+        config.rtc_config = RTCConfig(enabled=True)
+        self.policy.init_rtc_processor()
+
+    def _predict(
+        self, observation: VLAObservation, previous: ChunkContinuation | None
+    ) -> VLAAction | VLAActionChunk:
+        frame, conversion_metadata = self._build_frame(observation)
+        rtc: dict[str, Any] = {}
+        if previous is not None:
+            self._enable_rtc()
+            # The policy continues normalized actions; the preprocessor normalizes them.
+            frame["action"] = self._torch.as_tensor(previous.actions)[None]
+        batch = self.preprocess(frame)
+        if previous is not None:
+            rtc = {
+                "prev_chunk_left_over": batch.pop("action"),
+                "inference_delay": previous.inference_delay,
+                "execution_horizon": previous.execution_horizon,
+            }
+
+        # LeRobot's RTC guidance uses autograd, which inference_mode forbids.
+        grad_mode = self._torch.no_grad if rtc else self._torch.inference_mode
+        with grad_mode():
             if self.return_action_chunk:
-                action_tensor = self.policy.predict_action_chunk(batch)
+                action_tensor = self.policy.predict_action_chunk(batch, **rtc)
             else:
                 action_tensor = self.policy.select_action(batch)
         action_tensor = self._postprocess_tensor(action_tensor)

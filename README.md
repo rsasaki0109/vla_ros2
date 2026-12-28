@@ -285,6 +285,18 @@ of `control_hz` with no gap ≥ 0.35 s. First CI run, with 10-step chunks (below
 the 2× rule): sync 1.43 Hz (max gap 0.70 s) vs async 6.84 Hz (max gap 0.30 s);
 the test now uses 20-step chunks.
 
+**Real-Time Chunking.** Each chunk is a fresh sample, so the action can jump where one
+replaces another. With `rtc_overlap_steps:=5` (default `0` = off) the node requests the next
+chunk 5 steps earlier and passes the unexecuted actions along; the new chunk is held to them
+for the inference latency, and that pull fades out over the overlap. It needs
+`async_chunks:=true` and works with `vla_cpp` (vla.cpp v1.0.0 or later) and `smolvla`. A chunk
+must then span twice the latency **plus the overlap**.
+
+Offline, on 7 recorded LIBERO moments with a 10-step delay, the median jump at the switch fell
+from 1.4 to 0.4 action std; steps inside a chunk are 0.26. The cost is slower reaction to new
+observations: error against the demonstration rose from 0.40 to 0.47. Not tried on a robot. Details:
+[`notes/2026-12-28_real_time_chunking.md`](notes/2026-12-28_real_time_chunking.md).
+
 ### Safety
 
 - `dry_run` defaults to `true`; actions are not published until you opt in.

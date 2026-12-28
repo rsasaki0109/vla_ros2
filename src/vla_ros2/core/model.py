@@ -2,7 +2,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from vla_ros2.core.types import ActionSpec, VLAAction, VLAActionChunk, VLAObservation
+from vla_ros2.core.types import (
+    ActionSpec,
+    ChunkContinuation,
+    VLAAction,
+    VLAActionChunk,
+    VLAObservation,
+)
 
 
 class BaseVLA:
@@ -62,6 +68,20 @@ class BaseVLA:
         """Predict from the normalized observation contract."""
 
         raise NotImplementedError
+
+    @property
+    def supports_rtc(self) -> bool:
+        """Whether :meth:`predict_continuation` is implemented (Real-Time Chunking)."""
+
+        return False
+
+    def predict_continuation(
+        self, observation: VLAObservation, previous: ChunkContinuation
+    ) -> VLAActionChunk:
+        """Predict a chunk that continues ``previous`` smoothly."""
+
+        msg = f"{self.name} does not support Real-Time Chunking"
+        raise NotImplementedError(msg)
 
 
 class VLAAdapter(BaseVLA):
