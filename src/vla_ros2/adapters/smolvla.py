@@ -51,6 +51,34 @@ def _prod(shape: tuple[int, ...]) -> int:
     return int(prod(shape)) if shape else 0
 
 
+def match_images(
+    image_keys: tuple[str, ...],
+    images: Mapping[str, Any],
+    rename_map: Mapping[str, str],
+) -> dict[str, str]:
+    """Map checkpoint camera keys to observation image names.
+
+    Names match exactly, through the checkpoint's own ``rename_map``, or without the
+    ``observation.images.`` prefix. A lone image whose name matches nothing goes to the
+    first camera. Cameras with no image are left out, never given another camera's image.
+    """
+
+    available = [name for name, value in images.items() if value is not None]
+    matched: dict[str, str] = {}
+    for index, key in enumerate(image_keys):
+        sources = [key, *(old for old, new in rename_map.items() if new == key)]
+        aliases = [*sources, *(name.rsplit(".", maxsplit=1)[-1] for name in sources)]
+        aliases.append(key.rsplit(".", maxsplit=1)[-1].replace("camera", "image"))
+        if index == 0:
+            aliases.append("primary")
+        name = next((alias for alias in aliases if alias in available), None)
+        if name is not None:
+            matched[key] = name
+    if not matched and image_keys and len(available) == 1:
+        matched[image_keys[0]] = available[0]
+    return matched
+
+
 class SmolVLAAdapter(VLAAdapter):
     """Lazy local adapter for LeRobot SmolVLA policies."""
 
@@ -68,7 +96,7 @@ class SmolVLAAdapter(VLAAdapter):
         action_space: ActionSpace = "custom",
         control_hz: float | None = None,
         return_action_chunk: bool = False,
-        fill_missing_images: bool = True,
+        allow_missing_images: bool = True,
         zero_state_if_missing: bool = True,
         local_files_only: bool = False,
         revision: str | None = None,
@@ -86,7 +114,7 @@ class SmolVLAAdapter(VLAAdapter):
         self.pretrained = pretrained
         self.device = "cuda" if device == "auto" and torch.cuda.is_available() else device
         self.return_action_chunk = bool(return_action_chunk)
-        self.fill_missing_images = bool(fill_missing_images)
+        self.allow_missing_images = bool(allow_missing_images)
         self.zero_state_if_missing = bool(zero_state_if_missing)
 
         # Optionally pin the checkpoint compute dtype. Heavy checkpoints (e.g.
@@ -190,32 +218,6 @@ class SmolVLAAdapter(VLAAdapter):
         shape = _feature_shape(action)
         return shape or self.action_spec.shape
 
-    def _default_image_tensor(self, key: str) -> Any:
-        shape = self._config_feature_shape(key, default=(3, 256, 256))
-        if len(shape) != 3:
-            shape = (3, 256, 256)
-        return self._torch.zeros(shape, dtype=self._torch.float32)
-
-    def _image_candidates(
-        self,
-        key: str,
-        observation: VLAObservation,
-    ) -> tuple[Any | None, str | None]:
-        suffix = key.rsplit(".", maxsplit=1)[-1]
-        aliases = (
-            key,
-            suffix,
-            suffix.replace("camera", "image"),
-            "primary" if suffix in {"camera1", "image", "image1"} else "",
-        )
-        for alias in aliases:
-            if alias and alias in observation.images and observation.images[alias] is not None:
-                return observation.images[alias], alias
-        for alias, value in observation.images.items():
-            if value is not None:
-                return value, str(alias)
-        return None, None
-
     def _image_to_tensor(self, image: Any, *, key: str) -> Any:
         torch = self._torch
         if hasattr(image, "detach"):
@@ -261,25 +263,35 @@ class SmolVLAAdapter(VLAAdapter):
             raise ValueError(msg)
         return tensor.contiguous()
 
+    def _rename_map(self) -> dict[str, str]:
+        """Camera renames stored in the checkpoint (LeRobot ``--rename_map``)."""
+
+        renames: dict[str, str] = {}
+        for step in getattr(self.preprocess, "steps", ()):
+            renames.update(getattr(step, "rename_map", None) or {})
+        return renames
+
     def _frame_images(self, observation: VLAObservation) -> tuple[dict[str, Any], list[str]]:
-        frame: dict[str, Any] = {}
-        filled: list[str] = []
-        for key in self.image_keys:
-            image, alias = self._image_candidates(key, observation)
-            if image is None:
-                if not self.fill_missing_images:
-                    msg = f"{self.adapter_label} requires image key {key!r}"
-                    raise ValueError(msg)
-                frame[key] = self._default_image_tensor(key)
-                filled.append(key)
-                continue
-            frame[key] = self._image_to_tensor(image, key=key)
-            if alias != key:
-                filled.append(f"{key}<={alias}")
-        if not frame:
+        if not self.image_keys:
             msg = f"{self.adapter_label} checkpoint does not declare visual input features"
             raise ValueError(msg)
-        return frame, filled
+        matched = match_images(self.image_keys, observation.images, self._rename_map())
+        # LeRobot adds empty_camera_* features itself; they never have an image.
+        missing = [
+            key for key in self.image_keys if key not in matched and ".empty_camera_" not in key
+        ]
+        if not matched or (missing and not self.allow_missing_images):
+            msg = (
+                f"{self.adapter_label} has no image for {missing or list(self.image_keys)}; "
+                f"got {sorted(observation.images)}"
+            )
+            raise ValueError(msg)
+        # The policy masks or skips cameras that are absent from the frame, as in training.
+        frame = {
+            key: self._image_to_tensor(observation.images[name], key=key)
+            for key, name in matched.items()
+        }
+        return frame, missing
 
     def _state_tensor(self, observation: VLAObservation) -> tuple[Any, bool]:
         state_value = None
@@ -315,11 +327,11 @@ class SmolVLAAdapter(VLAAdapter):
         return tensor, False
 
     def _build_frame(self, observation: VLAObservation) -> tuple[dict[str, Any], dict[str, Any]]:
-        frame, filled_images = self._frame_images(observation)
+        frame, missing_images = self._frame_images(observation)
         state, state_filled = self._state_tensor(observation)
         frame[self.state_key] = state
         frame["task"] = observation.instruction
-        return frame, {"filled_images": filled_images, "state_filled_or_resized": state_filled}
+        return frame, {"missing_images": missing_images, "state_filled_or_resized": state_filled}
 
     def _postprocess_tensor(self, action: Any) -> Any:
         try:

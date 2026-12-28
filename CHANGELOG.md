@@ -21,6 +21,10 @@ to `vla_ros2`.
 
 ### Fixed
 
+- `smolvla` / `pi0`: a camera with no matching image is now left out, as in training.
+  It used to receive a copy of the first image, and a checkpoint's own camera renames
+  (`top` -> `camera1`) were ignored, so the wrist image could be dropped. The option
+  `fill_missing_images` is now `allow_missing_images`.
 - Predictions with a NaN or infinite value are rejected instead of published, and
   counted as `rejected_predictions` in `/vla/status` and `/diagnostics` (#22).
 
