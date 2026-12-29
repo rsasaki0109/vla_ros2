@@ -247,7 +247,8 @@ you reintroduce a non-local runtime you must re-add its plumbing here AND in
 
 ### Node executables (`setup.py` console_scripts)
 `vla_runtime_node`, `vla_smoke_input_node`, `vla_runtime_recorder`,
-`vla_action_replay_node`, `vla_bag_benchmark_node`, `vla_controller_bridge_node`, `vla_smolvla_input_node`,
+`vla_action_replay_node`, `vla_bag_benchmark_node`, `vla_controller_bridge_node`, `vla_servo_bridge_node`,
+`vla_smolvla_input_node`,
 `vla_success_detector_node` (VLM success check -> `/vla/task_status`, `VLATaskStatus`;
 `success_detector.launch.py`).
 
@@ -256,6 +257,7 @@ you reintroduce a non-local runtime you must re-add its plumbing here AND in
 `smoke.launch.py` (runtime + synthetic input, self-contained),
 `smoke_record.launch.py` (smoke + JSONL recorder),
 `log_recorder.launch.py`, `action_replay.launch.py`,
+`servo_bridge.launch.py` (example, preview only by default),
 `bag_benchmark.launch.py` (rosbag2 → runtime → JSONL latency report).
 
 `vla_ros2_gz`: `gz_arm.launch.py` (Gazebo arm only), `gz_smoke.launch.py` (runtime +

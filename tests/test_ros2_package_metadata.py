@@ -31,6 +31,7 @@ EXPECTED_ENTRY_POINTS = {
     "vla_runtime_recorder": "vla_ros2_ros.log_recorder:main",
     "vla_smoke_input_node": "vla_ros2_ros.smoke_input:main",
     "vla_controller_bridge_node": "vla_ros2_ros.controller_bridge:main",
+    "vla_servo_bridge_node": "vla_ros2_ros.servo_bridge:main",
     "vla_smolvla_input_node": "vla_ros2_ros.smolvla_input:main",
     "vla_success_detector_node": "vla_ros2_ros.success_detector:main",
     "vla_state_success_node": "vla_ros2_ros.state_success:main",
@@ -251,6 +252,9 @@ def test_bringup_docs_and_example_config_exist() -> None:
     bridge_cfg = ROS_PKG / "config" / "controller_bridge.example.yaml"
     assert bridge_cfg.is_file()
     assert "enable_actuation: false" in bridge_cfg.read_text(encoding="utf-8")
+    servo_cfg = ROS_PKG / "config" / "servo_bridge.example.yaml"
+    assert "enable_actuation: false" in servo_cfg.read_text(encoding="utf-8")
+    assert (ROS_PKG / "launch" / "servo_bridge.launch.py").is_file()
     assert (ROS_PKG / "launch" / "controller_bridge.launch.py").is_file()
     assert (ROS_PKG / "launch" / "bringup_phase_c.launch.py").is_file()
     assert (ROS_PKG / "vla_ros2_ros" / "controller_bridge.py").is_file()
