@@ -1,0 +1,20 @@
+# MoveIt Servo bridge. Preview only until enable_actuation is true; see ros2/BRINGUP.md.
+# Servo needs command_in_type: "speed_units" and the TWIST command type.
+
+vla_servo_bridge_node:
+  ros__parameters:
+    action_topic: "/vla/action"
+    servo_topic: "/servo_node/delta_twist_cmds"
+    # Used instead of servo_topic while enable_actuation is false.
+    preview_topic: "/vla/bridge/servo_preview"
+    enable_actuation: false
+    # Replaces the action's frame_id. It renames the frame, it does not transform the values.
+    command_frame: ""
+    # Limits on the length of the velocity vectors, m/s and rad/s.
+    max_linear_velocity: 0.05
+    max_angular_velocity: 0.25
+    # Stop after this long without an action. Keep it above the interval between actions; the
+    # arm can travel max_linear_velocity * action_timeout_sec after the last one.
+    action_timeout_sec: 0.3
+    # Must be faster than 1 / Servo's incoming_command_timeout (0.1 s by default).
+    publish_hz: 50.0

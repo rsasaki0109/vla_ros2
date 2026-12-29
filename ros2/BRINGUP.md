@@ -249,6 +249,64 @@ Minimal bridge sketch (pseudocode — implement in your robot stack):
 # 3. Respect dry_run on the robot side as a second interlock until bring-up is complete
 ```
 
+### MoveIt Servo example
+
+`vla_servo_bridge_node` turns `eef_delta` actions into `geometry_msgs/TwistStamped` for
+[MoveIt Servo](https://moveit.picknik.ai/main/doc/examples/realtime_servo/realtime_servo_tutorial.html),
+which does the IK, joint limits, singularity and self-collision checks. It has no MoveIt
+dependency itself.
+
+Servo's settings: `command_in_type: "speed_units"`, and `incoming_command_timeout` left at its
+default (0.1 s).
+
+1. **Preview.** Nothing is sent to Servo; the commands go to `/vla/bridge/servo_preview`. Run
+   the runtime with `dry_run:=true publish_actions_in_dry_run:=true`.
+
+   ```bash
+   ros2 launch vla_ros2 servo_bridge.launch.py
+   ros2 topic echo /vla/bridge/servo_preview
+   ```
+
+   Check the direction, the size in m/s and rad/s, and `frame_id`. If your robot has no such
+   frame, set `command_frame`. That only renames the frame; it does not rotate the values.
+2. **Simulation or fake hardware**, with the same settings as the robot.
+3. **Robot**, E-stop in hand. Three separate things have to be switched on:
+
+   ```bash
+   # 1. the runtime: dry_run:=false (actions marked as dry run are refused)
+   # 2. the bridge
+   ros2 launch vla_ros2 servo_bridge.launch.py enable_actuation:=true
+   # 3. Servo ignores twists until this is called (1 = TWIST)
+   ros2 service call /servo_node/switch_command_type moveit_msgs/srv/ServoCommandType \
+     "{command_type: 1}"
+   ```
+
+What the bridge does (`config/servo_bridge.example.yaml`):
+
+- **Velocity** is the displacement divided by the action's `dt`. Run the runtime at
+  `control_hz` = 1 / `dt`, or the arm covers more or less than the policy asked for.
+- **Limits:** the velocity vectors are shortened to `max_linear_velocity` (0.05 m/s) and
+  `max_angular_velocity` (0.25 rad/s). The direction is kept.
+- **Repeats** the current velocity at 50 Hz, because Servo drops commands older than 0.1 s and
+  would stutter between the actions of a 5 Hz policy.
+- **Stops** when no action arrives for `action_timeout_sec` (0.3 s), and at once for an action
+  with NaN, a wrong `action_space`, no `dt` or no frame.
+- **If the bridge dies**, the repeats end and Servo's own timeout stops the arm.
+
+What it does not do: the gripper (`gripper` is ignored), workspace limits, force limits, or
+obstacles that are not in MoveIt's planning scene. It is an example, not a safety function;
+keep the limits of the robot controller and the E-stop.
+
+Measured with MoveIt Servo 2.12.4 and the simulated Panda (5 Hz actions, no real robot):
+
+| Case | Result |
+|---|---|
+| 0.01 m/s for 3 s through the bridge | 32 mm, steady |
+| The same sent straight to Servo at 5 Hz | 15 mm, stop and go |
+| 1 m/s requested | about 0.05 m/s |
+| Actions stop | still 0.4 s after the last action (2 mm at 0.01 m/s, 12 mm at 0.05 m/s) |
+| Bridge killed while moving at 0.01 m/s | still within 0.3 s, after 2 mm |
+
 Keep actuation **out of** `vla_ros2` — one bridge per robot lets the runtime stay
 adapter-focused.
 
@@ -332,6 +390,7 @@ already tracks `task_id` and metadata.
 - Automated Phase A/B gates: `scripts/bringup_validate.sh`
 - Phase C bridge launch: `vla_ros2/launch/bringup_phase_c.launch.py`
 - Reference bridge node: `vla_ros2_ros/controller_bridge.py`
+- MoveIt Servo bridge node: `vla_ros2_ros/servo_bridge.py`
 - Instruction publisher helper: `scripts/publish_instruction.py`
 - Launch entry points: `vla_ros2/launch/dummy.launch.py`, `openvla.launch.py`, `smoke.launch.py`
 - Launch smoke test: `vla_ros2/tests/test_smoke_launch.py`
