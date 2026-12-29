@@ -55,6 +55,7 @@ class VLARuntimeNode(Node):
         self._pending_observed_tick = 0
         self._discard_pending = False
         self._latencies_ms: list[float] = []
+        self._inferences = 0
         self._dropped_frames = 0
         self._status_text = "starting"
         self._clip_guard = ActionClipGuard(
@@ -495,6 +496,7 @@ class VLARuntimeNode(Node):
         )
         latency = (perf_counter() - start) * 1000.0
         self._latencies_ms.append(latency)
+        self._inferences += 1
         if len(self._latencies_ms) > 100:
             self._latencies_ms.pop(0)
         return action
@@ -585,7 +587,9 @@ class VLARuntimeNode(Node):
                     "image_age_sec": self._age_sec(self._latest_image_received_at),
                     "instruction_age_sec": self._age_sec(self._latest_instruction_received_at),
                     "pending_inference": self._pending is not None,
+                    "inferences": self._inferences,
                     "async_chunks": self.params.async_chunks,
+                    "rtc_overlap_steps": self.params.rtc_overlap_steps,
                     "chunk_buffer_remaining": self._chunk_buffer.remaining,
                     "chunk_starved_ticks": self._chunk_buffer.starved_ticks,
                     "chunk_stale_steps_dropped": self._chunk_buffer.stale_steps_dropped,
