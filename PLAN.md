@@ -382,7 +382,9 @@ colcon test-result --verbose
 ## 12. Possible next steps
 - **vla.cpp backend**: the `vla_cpp` adapter matches the PyTorch adapter on two public checkpoints
   (CPU). Next: run `scripts/compare_smolvla_backends.py` on the 20k SO-100 checkpoint
-  (`notes/2026-12-27_vla_cpp_adapter.md`), then Real-Time Chunking for `async_chunks`.
+  (`notes/2026-12-27_vla_cpp_adapter.md`).
+- **Real-Time Chunking** (`rtc_overlap_steps`): measured offline only
+  (`notes/2026-12-28_real_time_chunking.md`). Next: try it on the arm and tune the overlap.
 - **VLM success detector on real frames**: SmolVLM2-500M/2.2B do not separate done vs
   not-done `svla_so100_stacking` frames (AUROC 0.11–0.67 on 3+3 frames, CPU). Next: run
   notebook 04 on a GPU with more episodes, larger VLMs (the adapter loads any

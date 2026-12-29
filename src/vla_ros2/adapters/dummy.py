@@ -6,7 +6,13 @@ from typing import Any
 import numpy as np
 
 from vla_ros2.core.model import VLAAdapter
-from vla_ros2.core.types import ActionSpec, VLAAction, VLAActionChunk, VLAObservation
+from vla_ros2.core.types import (
+    ActionSpec,
+    ChunkContinuation,
+    VLAAction,
+    VLAActionChunk,
+    VLAObservation,
+)
 
 DEFAULT_DUMMY_SPEC = ActionSpec(
     action_space="eef_delta",
@@ -84,3 +90,21 @@ class DummyAdapter(VLAAdapter):
             for index in range(self.chunk_size)
         ]
         return VLAActionChunk(actions=actions, metadata={**metadata, "chunk_size": self.chunk_size})
+
+    @property
+    def supports_rtc(self) -> bool:
+        return self.chunk_size > 1
+
+    def predict_continuation(
+        self, observation: VLAObservation, previous: ChunkContinuation
+    ) -> VLAActionChunk:
+        """Neutral actions, with what was passed in recorded in the chunk metadata."""
+
+        chunk = self.predict_observation(observation)
+        assert isinstance(chunk, VLAActionChunk)
+        chunk.metadata["rtc"] = {
+            "previous_steps": len(previous.actions),
+            "inference_delay": previous.inference_delay,
+            "execution_horizon": previous.execution_horizon,
+        }
+        return chunk

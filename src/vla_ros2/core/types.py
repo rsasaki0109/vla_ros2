@@ -114,6 +114,18 @@ class VLAAction:
         return [float(value) for value in self.data.reshape(-1).tolist()]
 
 
+@dataclass(frozen=True)
+class ChunkContinuation:
+    """The plan still being executed, for a new chunk to continue (Real-Time Chunking)."""
+
+    actions: NDArray[np.float32]
+    """Unexecuted actions, ``(steps, action_dim)``; row 0 is due at the observation."""
+    inference_delay: int
+    """Leading rows that will be executed before the new chunk arrives."""
+    execution_horizon: int
+    """Rows after which the old plan no longer pulls on the new chunk."""
+
+
 @dataclass
 class VLAActionChunk:
     actions: Sequence[VLAAction]

@@ -20,7 +20,14 @@ from numpy.typing import NDArray
 
 from vla_ros2.core.errors import AdapterError, ConfigurationError, MissingDependencyError
 from vla_ros2.core.model import VLAAdapter
-from vla_ros2.core.types import ActionSpace, ActionSpec, VLAAction, VLAActionChunk, VLAObservation
+from vla_ros2.core.types import (
+    ActionSpace,
+    ActionSpec,
+    ChunkContinuation,
+    VLAAction,
+    VLAActionChunk,
+    VLAObservation,
+)
 
 DEFAULT_ADDRESS = "tcp://127.0.0.1:5555"
 DEFAULT_TOKENIZER = "HuggingFaceTB/SmolVLM2-500M-Instruct"
@@ -64,6 +71,11 @@ def _messages() -> tuple[Any, Any]:
             ("width", 3, field_type.TYPE_UINT32, False),
             ("data", 4, field_type.TYPE_BYTES, False),
         ),
+        "RtcGuidance": (
+            ("prev_chunk", 1, field_type.TYPE_FLOAT, True),
+            ("inference_delay", 2, field_type.TYPE_UINT32, False),
+            ("execution_horizon", 3, field_type.TYPE_UINT32, False),
+        ),
         "PredictRequest": (
             ("images", 1, field_type.TYPE_MESSAGE, True),
             ("lang_tokens", 2, field_type.TYPE_INT32, True),
@@ -71,6 +83,7 @@ def _messages() -> tuple[Any, Any]:
             # Not sent by the adapter; scripts/compare_smolvla_backends.py fixes it.
             ("noise", 4, field_type.TYPE_FLOAT, True),
             ("request_id", 5, field_type.TYPE_UINT64, False),
+            ("rtc", 9, field_type.TYPE_MESSAGE, False),
         ),
         "PredictResponse": (
             ("request_id", 1, field_type.TYPE_UINT64, False),
@@ -91,7 +104,7 @@ def _messages() -> tuple[Any, Any]:
             field = message.field.add(name=name, number=number, type=kind)
             field.label = field_type.LABEL_REPEATED if repeated else field_type.LABEL_OPTIONAL
             if kind == field_type.TYPE_MESSAGE:
-                field.type_name = f".{package}.Image"
+                field.type_name = f".{package}.{'RtcGuidance' if name == 'rtc' else 'Image'}"
 
     pool = descriptor_pool.DescriptorPool()
     pool.Add(file_proto)
@@ -213,6 +226,7 @@ class VlaCppAdapter(VLAAdapter):
         self.state_dim = int(state_dim)
         self.timeout_sec = float(timeout_sec)
         self._request_id = 0
+        self._reply_width = 0
 
         zmq = self._zmq
         self._socket = zmq.Context.instance().socket(zmq.REQ)
@@ -297,8 +311,31 @@ class VlaCppAdapter(VLAAdapter):
             raise AdapterError(msg)
         return response
 
+    @property
+    def supports_rtc(self) -> bool:
+        return True
+
+    def predict_continuation(
+        self, observation: VLAObservation, previous: ChunkContinuation
+    ) -> VLAActionChunk:
+        return self._predict(observation, previous)
+
     def predict_observation(self, observation: VLAObservation) -> VLAActionChunk:
-        response = self._call(self._build_request(observation))
+        return self._predict(observation, None)
+
+    def _predict(
+        self, observation: VLAObservation, previous: ChunkContinuation | None
+    ) -> VLAActionChunk:
+        request = self._build_request(observation)
+        if previous is not None:
+            # Rows go back in the width the server replied with, padded with zeros.
+            steps, dims = previous.actions.shape
+            rows = np.zeros((steps, max(self._reply_width, dims)), dtype=np.float32)
+            rows[:, :dims] = previous.actions
+            request.rtc.prev_chunk.extend(rows.reshape(-1).tolist())
+            request.rtc.inference_delay = previous.inference_delay
+            request.rtc.execution_horizon = previous.execution_horizon
+        response = self._call(request)
         data = np.asarray(response.action_chunk, dtype=np.float32)
         rows, width = response.chunk_size, response.action_dim
         action_dim = self.action_spec.shape[0]
@@ -308,6 +345,7 @@ class VlaCppAdapter(VLAAdapter):
                 f"expected at least {action_dim} per action"
             )
             raise AdapterError(msg)
+        self._reply_width = width
         data = data.reshape(rows, width)[:, :action_dim]
         if not np.isfinite(data).all():
             msg = "vla-server returned a non-finite action"

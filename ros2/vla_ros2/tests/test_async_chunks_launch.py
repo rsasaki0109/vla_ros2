@@ -6,7 +6,8 @@ Two runtime nodes see the same smoke input. Both run the dummy adapter with
 - sync  (async_chunks=false): one inference per published action
 - async (async_chunks=true):  one buffered action per tick, next chunk inferred ahead
 
-The async node must publish close to control_hz with no inference-sized gaps.
+The async node must publish close to control_hz with no inference-sized gaps. It also
+runs with rtc_overlap_steps, so its later chunks must continue the plan being executed.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ import os
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 
 import launch
 import launch_testing
@@ -25,11 +27,12 @@ import pytest
 import rclpy
 from launch.actions import SetEnvironmentVariable
 from launch_ros.actions import Node
-from vla_ros2_msgs.msg import VLAAction
+from vla_ros2_msgs.msg import VLAAction, VLAActionChunk
 from vla_ros2_ros.qos import action_qos
 
 _REPO_SRC = Path(__file__).resolve().parents[3] / "src"
 _CONTROL_HZ = 10.0
+_RTC_OVERLAP = 4
 # 0.5 s inference is ~6 ticks at 10 Hz; chunks must be >= 2x that to never starve.
 _MODEL_KWARGS = json.dumps({"chunk_size": 20, "latency_sec": 0.5})
 
@@ -58,6 +61,7 @@ def _runtime(name: str, *, async_chunks: bool) -> Node:
                 "control_hz": _CONTROL_HZ,
                 "stale_image_timeout_sec": 2.0,
                 "async_chunks": async_chunks,
+                "rtc_overlap_steps": _RTC_OVERLAP if async_chunks else 0,
                 "model_kwargs_json": _MODEL_KWARGS,
                 "action_topic": f"/{name}/action",
                 "action_chunk_topic": f"/{name}/action_chunk",
@@ -107,6 +111,14 @@ class TestAsyncChunks(unittest.TestCase):
                 action_qos(50),
             )
 
+        cls._chunk_metadata: list[dict[str, Any]] = []
+        cls._node.create_subscription(
+            VLAActionChunk,
+            "/runtime_async/action_chunk",
+            lambda msg: cls._chunk_metadata.append(json.loads(msg.metadata_json)),
+            action_qos(50),
+        )
+
     @classmethod
     def tearDownClass(cls) -> None:
         cls._node.destroy_node()
@@ -136,6 +148,13 @@ class TestAsyncChunks(unittest.TestCase):
         self.assertGreater(async_rate, 0.7 * _CONTROL_HZ, report)
         self.assertLess(async_gap, 0.35, report)  # no 0.5 s inference stall
         self.assertGreater(async_rate, 2.0 * sync_rate, report)
+
+        continued = [meta["rtc"] for meta in self._chunk_metadata if "rtc" in meta]
+        self.assertGreater(len(continued), 2, str(self._chunk_metadata))
+        for rtc in continued[1:]:
+            self.assertGreaterEqual(rtc["inference_delay"], 5)  # 0.5 s at 10 Hz
+            self.assertGreater(rtc["execution_horizon"], rtc["inference_delay"])
+            self.assertGreaterEqual(rtc["previous_steps"], rtc["execution_horizon"])
 
 
 @launch_testing.post_shutdown_test()

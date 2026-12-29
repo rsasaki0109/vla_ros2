@@ -11,6 +11,7 @@ import pytest
 from vla_ros2 import VLAObservation, load_model
 from vla_ros2.adapters.vla_cpp import _messages, resize_with_pad
 from vla_ros2.core.errors import AdapterError, ConfigurationError
+from vla_ros2.core.types import ChunkContinuation
 
 zmq = pytest.importorskip("zmq")
 tokenizers = pytest.importorskip("tokenizers")
@@ -109,6 +110,24 @@ def test_round_trip(server: Any, tokenizer_file: str) -> None:
     pixels = np.frombuffer(image.data, dtype=np.float32).reshape(512, 512, 3)
     assert pixels[:128].max() == 0.0  # 4:3 frame: padding is on top
     assert pixels[128:].min() == 1.0
+
+
+def test_continuation_is_sent_in_the_reply_width(server: Any, tokenizer_file: str) -> None:
+    address, received = server(lambda _, response: _fill(response))
+    model = _load(address, tokenizer_file)
+    left = model.predict(observation=_observation()).to_numpy()[1:]
+    assert not received[0].HasField("rtc")
+
+    model.predict_continuation(
+        _observation(),
+        ChunkContinuation(actions=left, inference_delay=1, execution_horizon=2),
+    )
+
+    rtc = received[1].rtc
+    rows = np.asarray(rtc.prev_chunk, dtype=np.float32).reshape(3, 32)
+    np.testing.assert_array_equal(rows[:, :6], left)
+    assert not rows[:, 6:].any()
+    assert (rtc.inference_delay, rtc.execution_horizon) == (1, 2)
 
 
 def test_images_follow_image_keys_order(server: Any, tokenizer_file: str) -> None:

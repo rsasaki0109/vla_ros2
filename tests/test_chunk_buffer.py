@@ -94,3 +94,26 @@ def test_chunks_shorter_than_twice_the_latency_starve() -> None:
     # the next inference: continuous output needs chunk >= 2 * latency ticks.
     assert _simulate(async_mode=True, ticks=200, latency_ticks=6, chunk=10) > 50
     assert _simulate(async_mode=True, ticks=200, latency_ticks=6, chunk=12) == 6
+
+
+def test_continuation_is_the_unexecuted_plan() -> None:
+    buffer = ActionChunkBuffer()
+    assert buffer.continuation(avg_latency_ms=500.0, control_hz=10.0, overlap_steps=4) is None
+    buffer.push(_chunk(0, 12), observed_tick=0, current_tick=0)
+    buffer.pop()
+    buffer.pop()
+    assert buffer.continuation(avg_latency_ms=None, control_hz=10.0, overlap_steps=4) is None
+
+    previous = buffer.continuation(avg_latency_ms=450.0, control_hz=10.0, overlap_steps=4)
+    assert previous is not None
+    assert previous.actions[:, 0].tolist() == [float(i) for i in range(2, 12)]
+    assert (previous.inference_delay, previous.execution_horizon) == (5, 9)
+    assert buffer.remaining == 10  # reading the plan does not consume it
+
+
+def test_continuation_never_reaches_past_the_plan() -> None:
+    buffer = ActionChunkBuffer()
+    buffer.push(_chunk(0, 3), observed_tick=0, current_tick=0)
+    previous = buffer.continuation(avg_latency_ms=500.0, control_hz=10.0, overlap_steps=4)
+    assert previous is not None
+    assert (previous.inference_delay, previous.execution_horizon) == (3, 3)
