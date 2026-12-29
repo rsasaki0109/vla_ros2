@@ -12,6 +12,8 @@ to `vla_ros2`.
 
 - `vla_cpp` adapter: SmolVLA through a local vla.cpp `vla-server`, without PyTorch
   (`pip install "vla_ros2[vla-cpp]"`).
+- `bag_benchmark.launch.py`: play a rosbag2 recording into the runtime node and write latency,
+  stalls and action jumps as JSONL (#4).
 - Real-Time Chunking for `async_chunks` (`rtc_overlap_steps`, off by default) with `vla_cpp`
   and `smolvla`: a new chunk continues the plan being executed instead of jumping.
 - `scripts/compare_smolvla_backends.py`: compare `vla_cpp` with the PyTorch adapter.

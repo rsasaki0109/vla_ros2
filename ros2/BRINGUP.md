@@ -294,6 +294,7 @@ already tracks `task_id` and metadata.
 | `ros2 topic echo /diagnostics` | Clip rate, watchdog, schema `vla-ros2-diagnostics/v1` |
 | `vla-ros2 list` / `vla-ros2 predict --model dummy` | Off-robot adapter sanity (no ROS2) |
 | `ros2 launch vla_ros2 log_recorder.launch.py` | JSONL trace of action/status/diagnostics |
+| `ros2 launch vla_ros2 bag_benchmark.launch.py bag:=...` | Latency, stalls and action jumps on a recorded bag (JSONL) |
 | `ros2 launch vla_ros2 action_replay.launch.py` | Replay recorded actions (controller testing) |
 
 ---

@@ -494,6 +494,31 @@ emits ±1-scale normalized actions and expects `camera1..3` rather than the
 dataset's `top`/`wrist`, so it must be fine-tuned before it means anything on
 SO-100. This also explains why `smolvla_base` barely moves the Gazebo arm.
 
+## Bag benchmark (latency on recorded topics)
+
+`bag_benchmark.launch.py` plays a rosbag2 recording (`sensor_msgs/Image`, optionally
+`JointState` and the instruction) into `vla_runtime_node` and writes one JSONL file: every
+inference, action and status change, then a summary with latency p50/p95/max, action rate,
+longest gap, stalls, and how far the action moves inside a chunk and at a chunk switch.
+
+```bash
+ros2 bag record /camera/image_raw /joint_states /vla/instruction -o my_bag
+ros2 launch vla_ros2 bag_benchmark.launch.py bag:=my_bag output:=run.jsonl \
+  async_chunks:=true model_name:=vla_cpp \
+  model_kwargs_json:='{"action_dim": 6, "state_dim": 6, "state_key": "joint_position"}'
+```
+
+- Inputs and actions use private `/vla/bag_benchmark/...` topics, so nothing reaches
+  `/vla/action` or a connected controller.
+- Set `image_topic`, `joint_state_topic` and `instruction_topic` to the names in the bag, or
+  `instruction:="..."` if it was not recorded. Compressed images are not supported.
+- It is open loop: the recorded camera does not react to the actions, so it measures timing
+  and smoothness, not task success.
+- `max_playback_lag_sec` in the summary shows how late playback ran; if it is not small, the
+  machine was overloaded and the other numbers are unreliable.
+- To report a problem on a real robot, attach the JSONL. It has no images, but it does contain
+  the actions, and chunk records may contain the instruction text.
+
 ## Colab notebooks
 
 | notebook | what | runtime |
