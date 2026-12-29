@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
-import pytest
-import rclpy
 import rosbag2_py
 from launch import LaunchDescription, LaunchService
 from launch.actions import (
@@ -21,12 +21,16 @@ from launch.launch_description_sources import PythonLaunchDescriptionSource
 from rclpy.serialization import serialize_message
 from sensor_msgs.msg import Image, JointState
 from std_msgs.msg import String
-from vla_ros2_ros.bag_benchmark import BagBenchmarkNode
 
 _REPO_SRC = Path(__file__).resolve().parents[3] / "src"
 _LAUNCH_FILE = Path(__file__).resolve().parents[1] / "launch" / "bag_benchmark.launch.py"
 _SECONDS = 4.0
 _HZ = 10.0
+
+
+def _pythonpath() -> str:
+    # colcon runs the tests without vla_ros2 itself on the path; only the nodes get it.
+    return os.pathsep.join(filter(None, (str(_REPO_SRC), os.environ.get("PYTHONPATH"))))
 
 
 def _write_bag(path: Path, *, instruction: bool) -> None:
@@ -63,12 +67,11 @@ def _launch(tmp_path: Path, **arguments: str) -> Path:
         "async_chunks": "true",
         **arguments,
     }
-    pythonpath = os.pathsep.join(filter(None, (str(_REPO_SRC), os.environ.get("PYTHONPATH"))))
     service = LaunchService()
     service.include_launch_description(
         LaunchDescription(
             [
-                SetEnvironmentVariable("PYTHONPATH", pythonpath),
+                SetEnvironmentVariable("PYTHONPATH", _pythonpath()),
                 IncludeLaunchDescription(
                     PythonLaunchDescriptionSource(str(_LAUNCH_FILE)),
                     launch_arguments=values.items(),
@@ -118,9 +121,13 @@ def test_given_instruction_and_sync_stalls(tmp_path: Path) -> None:
 def test_missing_instruction_is_explained(tmp_path: Path) -> None:
     _write_bag(tmp_path / "bag", instruction=False)
     parameters = [f"bag:={tmp_path / 'bag'}", "image_topic:=/cam", "joint_state_topic:=/joints"]
-    rclpy.init(args=["--ros-args", *(part for p in parameters for part in ("-p", p))])
-    try:
-        with pytest.raises(ValueError, match="no recorded instruction"):
-            BagBenchmarkNode()
-    finally:
-        rclpy.shutdown()
+    result = subprocess.run(
+        [sys.executable, "-c", "from vla_ros2_ros.bag_benchmark import main; main()"]
+        + ["--ros-args", *(part for p in parameters for part in ("-p", p))],
+        env={**os.environ, "PYTHONPATH": _pythonpath()},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode != 0
+    assert "no recorded instruction" in result.stderr
