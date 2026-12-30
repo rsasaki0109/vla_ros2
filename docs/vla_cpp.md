@@ -7,8 +7,9 @@ machine**; addresses on other hosts are refused.
 ```bash
 pip install -e ".[vla-cpp]"
 
-# vla-server comes from a vla.cpp release or build. Its default bind address is every
-# network interface, with no authentication, so bind it to localhost.
+# vla-server comes from a vla.cpp release (see the README) or build. Its default bind address is every
+# network interface, with no authentication, so bind it to localhost. -hf needs the hf command,
+# which the pip install above brings.
 vla-server --bind tcp://127.0.0.1:5555 -hf vrfai/smolvla-libero-gguf
 
 ros2 run vla_ros2 vla_runtime_node --ros-args \

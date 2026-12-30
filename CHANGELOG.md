@@ -13,7 +13,8 @@ All notable changes to `vla_ros2` are documented here.
   10 Hz. For high rates only, since the node rejects images older than 1 s. The bridge no longer
   inserts still steps after a slow rendering.
 - `eval_libero.py` skips the renderings it does not need; a reset had undone that. Results do not change.
-- The README is a short overview now; the details moved to `docs/`.
+- The README is a short overview now; the details moved to `docs/`. Its LIBERO demo uses the released
+  `vla-server`.
 - `bootstrap_ros2_workspace.sh` builds again: its virtual environment could not see the ROS build tools.
 - The LIBERO instructions pin LeRobot 0.5, because 0.7 no longer includes the environment they use.
 - Stopping a node with Ctrl+C or SIGTERM exits with code 0 instead of a traceback, also under

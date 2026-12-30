@@ -8,7 +8,8 @@ Install and start it as in the [README](../README.md#try-it-without-a-robot). Ke
 version 0.7 no longer includes the LIBERO environment that the scripts use.
 
 The simulator advances one 50 ms step per action, so `control_hz` sets how slowly it runs: the
-example uses 3 Hz, about 1/7 of real time, to match a 3.5 s inference on three CPU cores. On a
+example uses 3 Hz, about 1/7 of real time, to match a 3.5 s inference on three CPU cores with AMX and a
+`vla-server` built on that machine. The released one does not use AMX; it needs about 1.5 Hz. On a
 4-core machine keep the server and the simulator on separate cores (`taskset`, `VLA_N_THREADS=3`).
 
 ## Encode the images on OpenVINO
@@ -16,7 +17,7 @@ example uses 3 Hz, about 1/7 of real time, to match a 3.5 s inference on three C
 Most of an inference goes into encoding the images. With `vision_gguf` the `vla_cpp` adapter does that
 on [OpenVINO](https://github.com/openvinotoolkit/openvino) and sends `vla-server` the features:
 
-| Three CPU cores with AMX, through ROS 2 | vla.cpp alone | images on OpenVINO |
+| Three CPU cores with AMX, `vla-server` built there, through ROS 2 | vla.cpp alone | images on OpenVINO |
 |---|---|---|
 | SmolVLA, one inference | 3.6 s | **1.6 s** |
 | Evo-1, one inference | 17 s | **7 s** |
@@ -32,7 +33,8 @@ pip install -e ".[vla-cpp-openvino]"
 
 For the same input and noise, actions change by under 1% of their standard deviation; the successes are
 one run per scene, too few to tell the columns apart. SmolVLA then ran at 5 Hz, 1/4 of real time. The gain is smaller
-on a CPU without AMX or similar matrix instructions: 5.6 s instead of 7.2 s, both run at 1.5 Hz
+on a CPU without AMX or similar matrix instructions: 5.6 s instead of 7.2 s in one run
+each, both at 1.5 Hz
 (`-p control_hz:=1.5` after the parameter files). The encoder runs inside the node, so do not pin the
 node to a single core. Notes: [SmolVLA](../notes/2026-12-30_smolvla_openvino.md),
 [Evo-1](../notes/2026-12-30_evo1_openvino.md).
@@ -55,7 +57,9 @@ Rendering less often is for high rates only. The node stops acting on images old
 <sub>Tasks that both models completed. Both sides show the same simulated time; waiting for inference
 is not shown.</sub>
 
-To swap SmolVLA for Evo-1, change three things; topics, state and safety limits stay the same:
+To swap SmolVLA for Evo-1, change three things; topics, state and safety limits stay the same. Write
+`vla-server` with its path, as in the README; `-hf` downloads the model (1.6 GB) on the first
+start and needs the virtual environment, for its `hf` command:
 
 ```bash
 vla-server --bind tcp://127.0.0.1:5555 -hf vrfai/evo1-libero-gguf
