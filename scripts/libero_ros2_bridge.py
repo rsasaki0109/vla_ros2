@@ -34,10 +34,13 @@ STATE_NAMES = ["x", "y", "z", "rx", "ry", "rz", "finger_1", "finger_2"]
 
 
 class LiberoBridge(Node):
-    def __init__(self, task: Task, episode: int, *, binary_gripper: bool = False) -> None:
+    def __init__(
+        self, task: Task, episode: int, *, binary_gripper: bool = False, render_every: int = 1
+    ) -> None:
         super().__init__("libero_bridge")
         self.task = task
         self.binary_gripper = binary_gripper
+        self.render_every = render_every
         self.camera_pubs = {
             "image": self.create_publisher(Image, f"{PREFIX}/agentview/image_raw", image_qos()),
             "image2": self.create_publisher(Image, f"{PREFIX}/wrist/image_raw", image_qos()),
@@ -79,15 +82,19 @@ class LiberoBridge(Node):
             action[6] = -1.0 if action[6] > 0.5 else 1.0
         self._gripper = action[6]
         self._step(action)
+        # Rendering can outlast the wait for the next action, which may already be queued.
+        self._last_action_at = monotonic()
 
     def _step(self, action: Any) -> None:
         if self.done:
             return
         start = monotonic()
-        self.success = self.task.step(action, render=True)
+        render = (self.steps + 1) % self.render_every == 0
+        self.success = self.task.step(action, render=render)
         self.steps += 1
         self.states.append(self._sim_state())
-        self.publish_observation()
+        if render:
+            self.publish_observation()
         self.max_step_sec = max(self.max_step_sec, monotonic() - start)
 
     def publish_observation(self) -> None:
@@ -139,13 +146,28 @@ def main() -> None:
         action="store_true",
         help="the policy's gripper value is 1 for open and 0 for closed (Evo-1)",
     )
+    parser.add_argument(
+        "--render-every",
+        type=int,
+        default=1,
+        metavar="STEPS",
+        help="publish the images and the state only every STEPS steps; rendering takes most of "
+        "the time, but the policy then sees up to STEPS - 1 steps into the past",
+    )
     parser.add_argument("--startup-timeout", type=float, default=120.0)
     parser.add_argument("--states", type=Path, help="save the run for record_libero_montage.py")
     args = parser.parse_args()
+    if args.render_every < 1:
+        parser.error("--render-every must be at least 1")
 
     rclpy.init()
     task = Task(args.suite, args.task)
-    node = LiberoBridge(task, args.episode, binary_gripper=args.binary_gripper)
+    node = LiberoBridge(
+        task,
+        args.episode,
+        binary_gripper=args.binary_gripper,
+        render_every=args.render_every,
+    )
     try:
         node.run(args.startup_timeout)
         assert node.status is not None and node.first_action_at is not None
@@ -160,6 +182,7 @@ def main() -> None:
                     "success": node.success,
                     "steps": node.steps,
                     "held_steps": node.held_steps,
+                    "render_every": args.render_every,
                     "max_step_ms": round(1000 * node.max_step_sec),
                     "seconds": round(monotonic() - node.first_action_at, 1),
                     "inferences": runtime["inferences"],

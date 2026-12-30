@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections import defaultdict
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -82,21 +83,27 @@ class Task:
         self.instruction = self.env.task_description
 
         self._render = True
-        for name, observable in self.env._env.env._observables.items():
-            if name.endswith("_image"):
-                self._skip_when_unused(observable)
 
     def _skip_when_unused(self, observable: Any) -> None:
         # Rendering takes most of the time and is only needed for an inference. Disabling the
         # observable instead would reset its sampling clock.
         camera = observable._sensor
         blank = np.zeros((256, 256, 3), dtype=np.uint8)
-        observable._sensor = lambda cache: camera(cache) if self._render else blank
+
+        @wraps(camera)  # robosuite stores attributes on the sensor function
+        def sensor(cache: Any) -> Any:
+            return camera(cache) if self._render else blank
+
+        observable._sensor = sensor
 
     def reset(self, episode: int) -> None:
         self._render = True
         self.env.init_state_id = episode
         self.env.reset(seed=0)
+        # The reset builds new observables.
+        for name, observable in self.env._env.env._observables.items():
+            if name.endswith("_image"):
+                self._skip_when_unused(observable)
         self._raw = self.env._env.env._get_observations()
 
     def observe(self) -> VLAObservation:

@@ -9,6 +9,9 @@ All notable changes to `vla_ros2` are documented here.
 - `vla_cpp`: `vision_gguf` encodes the images on OpenVINO (`[vla-cpp-openvino]`,
   `libero_openvino.example.yaml`, `libero_evo1_openvino.example.yaml`). On a CPU with AMX an inference
   took 1.6 s instead of 3.6 s with SmolVLA, and 7 s instead of 17 s with Evo-1.
+- `libero_ros2_bridge.py --render-every STEPS` renders less often, so that the LIBERO demo can run at
+  10 Hz. The bridge no longer inserts still steps after a slow rendering.
+- `eval_libero.py` skips the renderings it does not need; a reset had undone that. Results do not change.
 - Stopping a node with Ctrl+C or SIGTERM exits with code 0 instead of a traceback.
 
 ## [0.1.0] - 2026-12-30
