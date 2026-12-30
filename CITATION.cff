@@ -8,7 +8,8 @@ repository-code: "https://github.com/rsasaki0109/vla_ros2"
 url: "https://github.com/rsasaki0109/vla_ros2"
 license: "Apache-2.0"
 version: "0.1.0"
-abstract: "ROS2-native runtime, benchmark, and adapter hub for Vision-Language-Action models."
+date-released: "2026-12-30"
+abstract: "ROS2-native on-robot runtime for Vision-Language-Action models."
 keywords:
   - robotics
   - ros2
