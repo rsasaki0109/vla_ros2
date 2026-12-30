@@ -16,7 +16,10 @@ All notable changes to `vla_ros2` are documented here.
 - The README is a short overview now; the details moved to `docs/`.
 - `bootstrap_ros2_workspace.sh` builds again: its virtual environment could not see the ROS build tools.
 - The LIBERO instructions pin LeRobot 0.5, because 0.7 no longer includes the environment they use.
-- Stopping a node with Ctrl+C or SIGTERM exits with code 0 instead of a traceback.
+- Stopping a node with Ctrl+C or SIGTERM exits with code 0 instead of a traceback, also under
+  `ros2 launch`, where a Ctrl+C arrives twice. A SIGTERM right after the start is no longer missed.
+- `eval_libero.py` records the SmolVLA checkpoint and refuses to continue an output file of another one.
+  It used to skip those episodes as already done (#41).
 
 ## [0.1.0] - 2026-12-30
 
