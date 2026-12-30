@@ -5,13 +5,13 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import rclpy
 from builtin_interfaces.msg import Duration, Time
 from rclpy.node import Node
 from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from vla_ros2_msgs.msg import VLAAction
+from vla_ros2_ros.spin import spin_node
 
 from vla_ros2.sim.gazebo_smolvla import (
     GZ_JOINT_NAMES,
@@ -142,14 +142,7 @@ class SmolVLAJointBridgeNode(Node):
 
 
 def main(args: list[str] | None = None) -> None:
-    rclpy.init(args=args)
-    node = SmolVLAJointBridgeNode()
-    try:
-        rclpy.spin(node)
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    spin_node(SmolVLAJointBridgeNode, args)
 
 
 if __name__ == "__main__":

@@ -6,7 +6,6 @@ from functools import partial
 from time import perf_counter
 from typing import Any
 
-import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from rclpy.node import Node
 from sensor_msgs.msg import Image, JointState
@@ -34,6 +33,7 @@ from vla_ros2.runtime.guard import (
 from vla_ros2_ros.converters import action_to_msg, chunk_to_msg, ros_image_to_numpy, status_to_msg
 from vla_ros2_ros.params import RuntimeNodeParams
 from vla_ros2_ros.qos import action_qos, image_qos, instruction_qos, status_qos
+from vla_ros2_ros.spin import spin_node
 
 
 class VLARuntimeNode(Node):
@@ -703,11 +703,4 @@ class VLARuntimeNode(Node):
 
 
 def main(args: list[str] | None = None) -> None:
-    rclpy.init(args=args)
-    node = VLARuntimeNode()
-    try:
-        rclpy.spin(node)
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    spin_node(VLARuntimeNode, args)

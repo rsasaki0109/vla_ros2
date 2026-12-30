@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 from typing import Any, TextIO
 
-import rclpy
 from builtin_interfaces.msg import Time
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from rclpy.node import Node
@@ -12,6 +11,7 @@ from vla_ros2_msgs.msg import VLAAction, VLAStatus
 
 from vla_ros2.runtime.diagnostics import native_records_from_diagnostics_payload
 from vla_ros2_ros.qos import action_qos, status_qos
+from vla_ros2_ros.spin import spin_node
 
 
 def _stamp_to_dict(stamp: Time) -> dict[str, int]:
@@ -238,10 +238,4 @@ class RuntimeLogRecorder(Node):
 
 
 def main(args: list[str] | None = None) -> None:
-    rclpy.init(args=args)
-    node = RuntimeLogRecorder()
-    try:
-        rclpy.spin(node)
-    finally:
-        node.destroy_node()
-        rclpy.shutdown()
+    spin_node(RuntimeLogRecorder, args)

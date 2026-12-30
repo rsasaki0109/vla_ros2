@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 from time import monotonic
 
-import rclpy
 from geometry_msgs.msg import Twist
 from rclpy.node import Node
 from std_msgs.msg import String
@@ -22,6 +21,7 @@ from vla_ros2_ros.action_parse import (
     parsed_twist_from_eef_delta,
 )
 from vla_ros2_ros.qos import action_qos
+from vla_ros2_ros.spin import spin_node
 
 
 def _bool_param(value: object) -> bool:
@@ -148,14 +148,7 @@ class VLAControllerBridgeNode(Node):
 
 
 def main(args: list[str] | None = None) -> None:
-    rclpy.init(args=args)
-    node = VLAControllerBridgeNode()
-    try:
-        rclpy.spin(node)
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    spin_node(VLAControllerBridgeNode, args)
 
 
 if __name__ == "__main__":
