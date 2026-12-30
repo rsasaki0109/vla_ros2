@@ -9,6 +9,6 @@ vla_runtime_node:
       {"action_dim": 7, "state_dim": 8, "state_key": "joint_position",
       "image_keys": ["primary", "wrist"], "timeout_sec": 60.0,
       "vision_gguf": "/path/to/smolvla-libero.gguf", "vision_threads": 3}
-    # About 1.6 s per inference on three CPU cores with AMX, or 8 steps. Rendering on the fourth
-    # core allows about 6 steps per second.
+    # About 1.6 s per inference on three CPU cores with AMX, or 8 steps. Rendering every step on
+    # the fourth core allows about 6 Hz; with libero_ros2_bridge.py --render-every 4, 10 Hz works.
     control_hz: 5.0

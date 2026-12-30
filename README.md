@@ -313,11 +313,18 @@ pip install -e ".[vla-cpp-openvino]"
 ```
 
 For the same input and noise, actions change by under 1% of their standard deviation; the successes are
-one run per scene, too few to tell the columns apart. SmolVLA then ran at 5 Hz, 1/4 of real time. There
-the limit is rendering the simulator on one core; the inference itself allows about 14 Hz. The gain is smaller
+one run per scene, too few to tell the columns apart. SmolVLA then ran at 5 Hz, 1/4 of real time. The gain is smaller
 on a CPU without AMX or similar matrix instructions. The encoder runs inside the node, so do not pin the
 node to a single core. Notes: [SmolVLA](notes/2026-12-30_smolvla_openvino.md),
 [Evo-1](notes/2026-12-30_evo1_openvino.md).
+
+#### Half of real time
+
+Most of a simulator step goes into rendering the cameras. `--render-every 4` renders every fourth step
+only (49 ms per step instead of 149 ms on one core), so with the images on OpenVINO SmolVLA also runs at
+10 Hz: add `-p control_hz:=10.0` after the parameter files. It completed 9 of the same 20 scenes, against
+11 at 5 Hz, too few to tell them apart. About 20 steps pass during an inference then, and the images are
+up to 3 steps old. Real time, 20 Hz, would need an inference well below 1.25 s.
 
 #### Swap the model
 
