@@ -13,15 +13,14 @@ Include:
 - affected version or commit
 - reproduction steps
 - impact
-- whether the issue affects local runtime, remote server, ROS2 node, or generated artifacts
+- whether the issue affects the Python runtime, a ROS2 node or bridge, or a script
 
 ## Robotics Safety Boundary
 
-`vla_ros2` publishes action messages by default. It does not directly command hardware in the core package.
+`vla_runtime_node` publishes no actions until `dry_run` is turned off, and the core package does not command hardware directly.
 
 Security or safety-sensitive reports include:
 
-- remote inference server request handling
 - unsafe default launch behavior
 - action messages that bypass dry-run assumptions
 - dependency confusion or unintended heavy dependency execution
