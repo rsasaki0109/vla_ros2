@@ -1,0 +1,65 @@
+name: LIBERO demo
+
+# Runs the README demo as a new user would, to notice when a new release of a dependency breaks it.
+# It downloads model weights, so it is not part of the CI for pull requests.
+
+on:
+  schedule:
+    # Mondays, 04:23 UTC
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  demo:
+    strategy:
+      fail-fast: false
+      matrix:
+        model: [smolvla, evo1]
+    runs-on: ubuntu-24.04  # ROS 2 Jazzy: Ubuntu 24.04 only
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ros-tooling/setup-ros@v0.7
+        with:
+          required-ros-distributions: jazzy
+      - name: Install the system packages that the demo asks for
+        run: sudo apt-get install -y python3-venv libzmq5 libegl1 libgl1
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          df -h /
+      # Whether the robot completes the task varies from run to run and does not fail the job. A broken
+      # installation, a process that stops and missing actions do.
+      - name: Run the demo
+        env:
+          MODEL: ${{ matrix.model }}
+          PIP_NO_CACHE_DIR: "1"
+          PIP_PROGRESS_BAR: "off"
+        run: ./scripts/run_libero_demo.sh
+      - name: Check that actions kept coming
+        run: |
+          grep '^{"suite"' log/libero_demo/simulator.log | tail -n 1 | python3 -c '
+          import json, sys
+          run = json.load(sys.stdin)
+          if 2 * run["held_steps"] > run["steps"]:
+              sys.exit("no action came for {held_steps} of {steps} steps".format(**run))
+          '
+      - name: Report
+        if: always()
+        run: |
+          df -h /
+          {
+            echo '```json'
+            grep '^{"suite"' log/libero_demo/simulator.log || echo "no result"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: logs-${{ matrix.model }}
+          path: log/libero_demo
+          if-no-files-found: ignore
+          retention-days: 14
