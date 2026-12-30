@@ -142,7 +142,8 @@ scripts/
   measure_lerobot_runtime.py     local LeRobot/SmolVLA latency capture
 
 tests/                           pytest (no GPU, no ROS2 install required for most tests)
-docs/assets/sim_demo.gif         README hero GIF (scripted / PyBullet)
+docs/*.md                       User documentation (details behind the README)
+docs/assets/sim_demo.gif         Scripted / PyBullet demo GIF (docs/demos.md)
 docs/assets/smolvla_so100_demo.gif  SmolVLA kinematic demo GIF
 docs/assets/gz_smolvla_demo.gif  SmolVLA × Gazebo actuation demo GIF
 README.md, PLAN.md, CHANGELOG.md, CITATION.cff, pyproject.toml

@@ -63,8 +63,8 @@ The script:
 1. Sources `/opt/ros/$ROS_DISTRO/setup.bash` (default `jazzy`)
 2. Runs `rosdep install` over `ros2/` (skips `ament_python`, already provided by ROS)
 3. `pip install -e ".[dev]"` for the Python adapter runtime
-4. `colcon build --base-paths ros2`
-5. Prints `source install/setup.bash` and `PYTHONPATH` reminders
+4. `python -m colcon build --base-paths ros2`
+5. Prints a `source install/setup.bash` reminder
 
 ---
 
@@ -81,23 +81,24 @@ sudo rosdep init 2>/dev/null || true
 rosdep update
 rosdep install --from-paths ros2 --ignore-src -y --skip-keys "ament_python"
 
-python3 -m venv .venv
+# The ROS build tools and message packages are in the system Python.
+python3 -m venv --system-site-packages .venv
 source .venv/bin/activate
 pip install -U pip
 pip install -e ".[dev]"
 
-colcon build --base-paths ros2 \
+# Through the venv's Python, so that the installed nodes run in the venv
+python -m colcon build --base-paths ros2 \
   --packages-up-to vla_ros2          # core
-# colcon build --base-paths ros2 \
+# python -m colcon build --base-paths ros2 \
 #   --packages-up-to vla_ros2_gz      # gz (includes msgs + runtime)
 
 source install/setup.bash
-export PYTHONPATH="$PWD/src:$PYTHONPATH"
 ```
 
-`PYTHONPATH` is required because the colcon packages install `vla_ros2_ros` nodes,
-not the pip `vla_ros2` adapter package. Alternatively, `pip install -e .` into the
-same Python that runs the nodes (the bootstrap script does this).
+The colcon packages install the `vla_ros2_ros` nodes, not the pip `vla_ros2` adapter package. The
+nodes find it because they were built with the Python that has it. After a rebuild with plain
+`colcon build` they run in the system Python instead and miss its dependencies.
 
 ---
 
@@ -151,10 +152,10 @@ rosdep install --from-paths ros2 --ignore-src --simulate --skip-keys "ament_pyth
 
 | Goal | Command |
 |------|---------|
-| All ROS packages | `colcon build --base-paths ros2` |
-| Runtime only | `colcon build --base-paths ros2 --packages-up-to vla_ros2` |
-| Messages only | `colcon build --base-paths ros2 --packages-select vla_ros2_msgs` |
-| Rebuild after edit | `colcon build --base-paths ros2 --packages-select vla_ros2` |
+| All ROS packages | `python -m colcon build --base-paths ros2` |
+| Runtime only | `python -m colcon build --base-paths ros2 --packages-up-to vla_ros2` |
+| Messages only | `python -m colcon build --base-paths ros2 --packages-select vla_ros2_msgs` |
+| Rebuild after edit | `python -m colcon build --base-paths ros2 --packages-select vla_ros2` |
 
 Artifacts land in `build/`, `install/`, `log/` (gitignored).
 

@@ -134,7 +134,7 @@ guaranteed with `smolvla_base` alone. The loop, inference, and ROS graph are rea
 
 Demo GIF (recorded from the live graph; synthetic camera, real joint actuation):
 
-![SmolVLA × Gazebo actuation demo](../../docs/assets/gz_smolvla_demo.gif)
+![SmolVLA × Gazebo actuation demo](../docs/assets/gz_smolvla_demo.gif)
 
 ```bash
 ./scripts/record_gz_smolvla_demo.sh
