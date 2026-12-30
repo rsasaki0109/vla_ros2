@@ -1,0 +1,29 @@
+# Runtime node for scripts/libero_ros2_bridge.py (LIBERO simulator, SmolVLA through vla.cpp).
+#
+#   ros2 run vla_ros2 vla_runtime_node --ros-args --params-file libero.example.yaml
+#
+# Simulation only: dry_run is false so that actions reach the simulator on /libero/action.
+vla_runtime_node:
+  ros__parameters:
+    model_name: vla_cpp
+    model_kwargs_json: >-
+      {"action_dim": 7, "state_dim": 8, "state_key": "joint_position",
+      "image_keys": ["primary", "wrist"], "timeout_sec": 60.0}
+    dry_run: false
+    image_topic: /libero/agentview/image_raw
+    extra_image_topics_json: '{"wrist": "/libero/wrist/image_raw"}'
+    require_image: true
+    joint_state_topic: /libero/state
+    instruction_topic: /libero/instruction
+    action_topic: /libero/action
+    action_chunk_topic: /libero/action_chunk
+    status_topic: /libero/status
+    diagnostics_topic: /libero/diagnostics
+    action_low: "-1,-1,-1,-1,-1,-1,-1"
+    action_high: "1,1,1,1,1,1,1"
+    # The simulator advances one 50 ms step per action, so 20 Hz would be real time. Choose it so
+    # that an inference takes about 10 steps: 3 Hz for 3.5 s on three CPU cores.
+    control_hz: 3.0
+    async_chunks: true
+    # Infer every 20 steps (50-step chunks), as in scripts/eval_libero.py.
+    chunk_refill_steps: 30

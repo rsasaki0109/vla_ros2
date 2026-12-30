@@ -68,6 +68,7 @@ class DummyAdapter(VLAAdapter):
             "model": self.name,
             "adapter": type(self).__name__,
             "instruction": observation.instruction,
+            "image_keys": sorted(observation.images),
             "dry_run": True,
         }
         if self.chunk_size == 1:

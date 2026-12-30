@@ -4,10 +4,10 @@ ROS2-native on-robot runtime for Vision-Language-Action (VLA) models.
 
 ![A simulated robot arm opens drawers, uses a stove, shelves a book and packs groceries from text instructions](docs/assets/libero_montage.webp)
 
-<sub>SmolVLA running through the `vla_ros2` adapter and chunk buffer in the
-[LIBERO](https://libero-project.github.io/) simulator, with one checkpoint for every task.
-Selected successful runs, sped up; inference latency is emulated and ROS 2 is not in this loop.
-Made with [`scripts/record_libero_montage.py`](scripts/record_libero_montage.py).</sub>
+<sub>`vla_runtime_node` driving the [LIBERO](https://libero-project.github.io/) simulator over ROS 2
+topics, with one SmolVLA checkpoint for every task. Selected successful runs, sped up; the simulator
+runs slower than real time to match CPU inference.
+[Try it without a robot](#libero-simulator-as-the-robot-no-hardware-needed).</sub>
 
 [![CI](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml/badge.svg)](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
@@ -259,8 +259,9 @@ ros2 run vla_ros2 vla_runtime_node --ros-args \
   startup (`real_state_dim=8 real_action_dim=7`).
 - `state_key: joint_position` passes `/joint_states` through unchanged. Order and units must
   match the training data; nothing is converted.
-- The node has one camera, sent as `primary`. From Python, pass `image_keys` in the
-  checkpoint's camera order.
+- `image_topic` is the image `primary`. Add further cameras with
+  `extra_image_topics_json:='{"wrist": "/wrist/image_raw"}'` and list `image_keys` in the
+  checkpoint's camera order: `"image_keys": ["primary", "wrist"]`.
 - `scripts/compare_smolvla_backends.py` compares its actions with the PyTorch adapter on
   recorded frames. On two public checkpoints the mean difference was about 0.01 action std
   ([note](notes/2026-12-27_vla_cpp_adapter.md)).
@@ -268,14 +269,34 @@ ros2 run vla_ros2 vla_runtime_node --ros-args \
 Checked on a 4-core CPU with `smolvla-libero-gguf`: about 3.5–4.5 s per 50-step chunk with
 two images. Details: [`notes/2026-12-27_vla_cpp_adapter.md`](notes/2026-12-27_vla_cpp_adapter.md).
 
+### LIBERO simulator as the robot (no hardware needed)
+
+`scripts/libero_ros2_bridge.py` puts a [LIBERO](https://libero-project.github.io/) scene on ROS 2
+topics: two cameras, the robot state and the instruction go to `vla_runtime_node`, and its actions
+move the simulated arm. The model is SmolVLA through `vla_cpp`.
+
+```bash
+# In one Python 3.12 environment with ROS 2 Jazzy sourced and this workspace built
+pip install -e ".[vla-cpp]" "lerobot[libero]"
+
+vla-server --bind tcp://127.0.0.1:5555 -hf vrfai/smolvla-libero-gguf
+ros2 run vla_ros2 vla_runtime_node --ros-args \
+  --params-file ros2/vla_ros2/config/libero.example.yaml
+MUJOCO_GL=egl python scripts/libero_ros2_bridge.py --suite libero_goal --task 2
+```
+
+The simulator advances one 50 ms step per action, so `control_hz` sets how slowly it runs: the
+example uses 3 Hz, about 1/7 of real time, to match a 3.5 s inference on three CPU cores. On a
+4-core machine keep the server and the simulator on separate cores (`taskset`, `VLA_N_THREADS=3`).
+
 ### Async chunk execution
 
 Chunked policies (SmolVLA predicts 50 steps per call, ~1 s on GPU) stall the arm
 for the whole inference if each call waits for the previous chunk to finish.
 `async_chunks:=true` publishes one buffered action per control tick and requests
 the next chunk early (when the buffer is down to the measured inference latency
-in ticks, or `chunk_refill_steps`); a chunk inferred from an observation taken
-`k` ticks ago starts `k` steps in. The buffer is cleared on a new instruction
+in ticks, or `chunk_refill_steps`); if `k` actions were executed since the
+observation, the new chunk starts `k` steps in. The buffer is cleared on a new instruction
 or stale inputs. Output is continuous only when a chunk spans at least **twice**
 the inference latency in ticks (half goes stale in flight, half covers the next
 inference): SmolVLA's 50-step chunk at ~1 s and 10 Hz (10 ticks) qualifies; the
