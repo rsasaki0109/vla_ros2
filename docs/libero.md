@@ -18,8 +18,9 @@ example uses 3 Hz, about 1/7 of real time, to match a 3.5 s inference on three C
 ```bash
 git clone https://github.com/rsasaki0109/vla_ros2.git && cd vla_ros2
 source /opt/ros/jazzy/setup.bash
-python3 -m venv --system-site-packages .venv && source .venv/bin/activate
-pip install -e ".[vla-cpp-openvino]" "lerobot[libero]>=0.5.1,<0.6.0"
+python3 -m venv .venv-libero && source .venv-libero/bin/activate
+pip install -e ".[vla-cpp-openvino]" "lerobot[libero]>=0.5.1,<0.6.0" \
+  colcon-common-extensions "empy==3.3.4" catkin_pkg lark
 python -m colcon build --base-paths ros2 --packages-up-to vla_ros2
 hf download vrfai/smolvla-libero-gguf --local-dir models   # 1.1 GB
 
@@ -30,7 +31,7 @@ curl -L https://github.com/VinRobotics/vla.cpp/releases/download/v1.0.0/$VLA_CPP
 ```
 
 **2. Run**, each in its own terminal. In the second and third, first run
-`source /opt/ros/jazzy/setup.bash && source .venv/bin/activate && source install/setup.bash`.
+`source /opt/ros/jazzy/setup.bash && source .venv-libero/bin/activate && source install/setup.bash`.
 
 ```bash
 # Model server. Bind it to localhost: it has no authentication.
@@ -41,7 +42,8 @@ VLA_N_THREADS=3 taskset -c 0-2 models/vla.cpp-v1.0.0-linux-x86_64-cpu/vla-server
 ros2 run vla_ros2 vla_runtime_node --ros-args \
   --params-file ros2/vla_ros2/config/libero.example.yaml -p control_hz:=1.5
 
-# Simulated robot
+# Simulated robot. LIBERO keeps its installation path in LIBERO_CONFIG_PATH (default ~/.libero).
+export LIBERO_CONFIG_PATH=$PWD/.venv-libero/libero
 MUJOCO_GL=egl taskset -c 3 python scripts/libero_ros2_bridge.py --suite libero_goal --task 2
 ```
 
@@ -52,7 +54,9 @@ answer N. The `taskset` values are for a 4-core machine.
 The 3 Hz of the configuration file needs a CPU with AMX (`grep amx /proc/cpuinfo` prints something) and
 a `vla-server` [built on it](https://github.com/VinRobotics/vla.cpp).
 
-Keep LeRobot at 0.5: version 0.7 no longer includes the LIBERO environment that the scripts use.
+Keep LeRobot at 0.5: version 0.7 no longer includes the LIBERO environment that the scripts use. The
+virtual environment leaves out the system Python packages, because the older `coverage` and `matplotlib`
+that ROS tools install there break the simulator.
 
 ## Encode the images on OpenVINO
 
