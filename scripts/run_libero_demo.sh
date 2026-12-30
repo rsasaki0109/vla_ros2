@@ -1,0 +1,213 @@
+#!/usr/bin/env bash
+# Run a VLA model in the LIBERO simulator through ROS 2, without a robot or a GPU.
+#
+# Usage:
+#   ./scripts/run_libero_demo.sh                              # open a drawer (libero_goal, task 0)
+#   ./scripts/run_libero_demo.sh --suite libero_object --task 4
+#
+# Options are those of scripts/libero_ros2_bridge.py. The first run installs into .venv and
+# downloads the model and vla-server into models/ (several GB); later runs start directly.
+#
+# Environment:
+#   CONTROL_HZ=1.5   simulator steps per second; raise it if inference is fast enough
+#   OPENVINO=1       encode the images on OpenVINO (faster)
+#   VLA_SERVER=PATH  use this vla-server instead of the released one
+#   VLA_ROS2_VENV    virtual environment (default: .venv)
+#
+# Do not use `set -u` — sourcing ROS setup files references unset variables.
+
+set -eo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VENV_DIR="${VLA_ROS2_VENV:-${ROOT}/.venv}"
+CONTROL_HZ="${CONTROL_HZ:-1.5}"
+MODELS="${ROOT}/models"
+GGUF="${MODELS}/smolvla-libero.gguf"
+CONFIG="${ROOT}/ros2/vla_ros2/config"
+LOGS="${ROOT}/log/libero_demo"
+ROS_SETUP="/opt/ros/jazzy/setup.bash"
+ADDRESS="tcp://127.0.0.1:5555"
+
+VLA_CPP="vla.cpp-v1.0.0-linux-x86_64-cpu"
+VLA_CPP_URL="https://github.com/VinRobotics/vla.cpp/releases/download/v1.0.0/${VLA_CPP}.tar.gz"
+VLA_CPP_SHA256="088abc621d5df8e8ce9aa52cbce71535513945ac3ad263b161d5cdbfa59b0701"
+
+log() {
+  printf '[demo] %s\n' "$*"
+}
+
+die() {
+  printf '[demo] ERROR: %s\n' "$*" >&2
+  exit 1
+}
+
+case " $* " in
+  *" -h "* | *" --help "*)
+    sed -n '2,/^# Do not use/{/^# Do not use/!s/^# \{0,1\}//p}' "${BASH_SOURCE[0]}"
+    exit 0
+    ;;
+esac
+
+# --- What needs sudo is only checked ---
+[[ -f "${ROS_SETUP}" ]] || die "ROS 2 Jazzy is missing; see ros2/WORKSPACE.md"
+command -v python3.12 >/dev/null || die "python3.12 is missing (ROS 2 Jazzy uses it)"
+missing=()
+python3.12 -c "import ensurepip" 2>/dev/null || missing+=(python3-venv)
+python3.12 -c "import colcon_core" 2>/dev/null || missing+=(python3-colcon-common-extensions)
+command -v curl >/dev/null || missing+=(curl)
+libraries="$(PATH="${PATH}:/sbin:/usr/sbin" ldconfig -p)"
+[[ "${libraries}" == *libzmq.so.5* ]] || missing+=(libzmq5)
+[[ "${libraries}" == *libEGL.so.1* ]] || missing+=(libegl1)
+[[ "${libraries}" == *libGL.so.1* ]] || missing+=(libgl1)
+((${#missing[@]} == 0)) || die "install these first: sudo apt install ${missing[*]}"
+if [[ -z "${VLA_SERVER}" && "$(uname -m)" != x86_64 ]]; then
+  die "the released vla-server is for x86-64; set VLA_SERVER to one built on this machine"
+fi
+
+# --- Install and download what is not there yet ---
+# shellcheck disable=SC1090
+source "${ROS_SETUP}"
+if [[ ! -d "${VENV_DIR}" ]]; then
+  log "creating ${VENV_DIR}"
+  # The ROS build tools and message packages are in the system Python.
+  python3.12 -m venv --system-site-packages "${VENV_DIR}"
+fi
+# shellcheck disable=SC1091
+source "${VENV_DIR}/bin/activate"
+python -c "import em, colcon_core" 2>/dev/null ||
+  die "${VENV_DIR} cannot see the system packages; set VLA_ROS2_VENV to a new directory"
+if ! python - <<'PY'
+import sys
+from importlib.metadata import PackageNotFoundError, version
+
+try:
+    [version(name) for name in ("vla_ros2", "hf-libero", "openvino", "gguf", "pyzmq")]
+    ok = version("lerobot").startswith("0.5.")
+except PackageNotFoundError:
+    ok = False
+sys.exit(not ok)
+PY
+then
+  log "installing Python packages (several GB, once)"
+  log "a pip message that colcon-core conflicts with setuptools is harmless"
+  pip install -e "${ROOT}[vla-cpp-openvino]" "lerobot[libero]>=0.5.1,<0.6.0"
+fi
+
+mkdir -p "${MODELS}" "${LOGS}"
+rm -f "${LOGS}"/*.log
+log "building the ROS 2 packages"
+(cd "${ROOT}" && python -m colcon build --base-paths ros2 --packages-up-to vla_ros2) \
+  >"${LOGS}/build.log" 2>&1 || {
+  tail -n 20 "${LOGS}/build.log" >&2
+  die "the build failed; see ${LOGS}/build.log"
+}
+# shellcheck disable=SC1091
+source "${ROOT}/install/setup.bash"
+
+if [[ ! -f "${GGUF}" ]]; then
+  log "downloading the model (1.1 GB, once)"
+  hf download vrfai/smolvla-libero-gguf smolvla-libero.gguf --local-dir "${MODELS}"
+fi
+if [[ -z "${VLA_SERVER}" ]]; then
+  VLA_SERVER="${MODELS}/${VLA_CPP}/vla-server"
+  if [[ ! -x "${VLA_SERVER}" ]]; then
+    log "downloading vla-server"
+    curl -fsSL -o "${MODELS}/${VLA_CPP}.tar.gz" "${VLA_CPP_URL}"
+    sha256sum --quiet -c - <<<"${VLA_CPP_SHA256}  ${MODELS}/${VLA_CPP}.tar.gz" ||
+      die "unexpected contents in ${MODELS}/${VLA_CPP}.tar.gz"
+    tar -xzf "${MODELS}/${VLA_CPP}.tar.gz" -C "${MODELS}"
+    rm "${MODELS}/${VLA_CPP}.tar.gz"
+  fi
+fi
+
+# --- Start everything; stop everything on the way out ---
+# The simulator gets the last core, the model the others.
+cores="$(nproc)"
+model_cpus=() simulator_cpus=()
+threads="${cores}"
+if ((cores >= 4)) && ((cores == $(nproc --all))); then
+  threads=$((cores - 1))
+  model_cpus=(taskset -c "0-$((cores - 2))")
+  simulator_cpus=(taskset -c "$((cores - 1))")
+fi
+
+parameters=(--params-file "${CONFIG}/libero.example.yaml")
+if [[ "${OPENVINO:-0}" == 1 ]]; then
+  sed -e "s|/path/to/smolvla-libero.gguf|${GGUF}|" \
+    -e "s|\"vision_threads\": 3|\"vision_threads\": ${threads}|" \
+    "${CONFIG}/libero_openvino.example.yaml" >"${LOGS}/openvino.yaml"
+  parameters+=(--params-file "${LOGS}/openvino.yaml")
+fi
+parameters+=(-p "control_hz:=${CONTROL_HZ}")
+
+server="" node="" simulator=""
+
+stop() {
+  local pid=$1
+  [[ -n "${pid}" ]] || return 0
+  kill -TERM "${pid}" 2>/dev/null || true
+  # The node finishes its last inference first, so give it time.
+  for _ in {1..100}; do
+    kill -0 "${pid}" 2>/dev/null || break
+    sleep 0.2
+  done
+  kill -KILL "${pid}" 2>/dev/null || true
+  wait "${pid}" 2>/dev/null || true
+}
+
+cleanup() {
+  trap '' INT TERM
+  log "stopping"
+  stop "${simulator}"
+  stop "${node}"
+  stop "${server}"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+check() { # <name> <pid>: fail when it has ended
+  kill -0 "$2" 2>/dev/null && return 0
+  tail -n 20 "${LOGS}/$1.log" >&2
+  die "the $1 stopped; see ${LOGS}/$1.log"
+}
+
+log "starting (logs in ${LOGS})"
+VLA_N_THREADS="${threads}" "${model_cpus[@]}" "${VLA_SERVER}" --bind "${ADDRESS}" "${GGUF}" \
+  >"${LOGS}/server.log" 2>&1 &
+server=$!
+until grep -q "bound to" "${LOGS}/server.log"; do
+  check server "${server}"
+  sleep 0.5
+done
+
+# Not `ros2 run`: a signal must reach the node itself.
+"${ROOT}/install/vla_ros2/lib/vla_ros2/vla_runtime_node" --ros-args "${parameters[@]}" \
+  >"${LOGS}/node.log" 2>&1 &
+node=$!
+
+# Without a terminal, LIBERO does not ask for a dataset folder.
+MUJOCO_GL="${MUJOCO_GL:-egl}" "${simulator_cpus[@]}" \
+  python "${ROOT}/scripts/libero_ros2_bridge.py" "$@" \
+  </dev/null >"${LOGS}/simulator.log" 2>&1 &
+simulator=$!
+log "running at ${CONTROL_HZ} steps per second; an episode takes a few minutes (Ctrl+C stops it)"
+while kill -0 "${simulator}" 2>/dev/null; do
+  check server "${server}"
+  check node "${node}"
+  sleep 0.5
+done
+status=0
+wait "${simulator}" || status=$?
+simulator=""
+if ((status != 0)); then
+  tail -n 20 "${LOGS}/simulator.log" >&2
+  die "the simulator failed; see ${LOGS}/simulator.log"
+fi
+
+result="$(grep '^{"suite"' "${LOGS}/simulator.log" | tail -n 1)"
+printf '%s\n' "${result}"
+case "${result}" in
+  *'"success": true'*) log "the robot completed the task" ;;
+  *) log "the robot did not complete the task; that happens, so try again or another --task" ;;
+esac

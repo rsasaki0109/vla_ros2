@@ -56,47 +56,24 @@ Inference always runs on the robot; there is no remote-server path.
 A LIBERO scene stands in for the robot; no GPU needed. You need Ubuntu 24.04 on x86-64 with
 [ROS 2 Jazzy](ros2/WORKSPACE.md#1-prerequisites).
 
-**1. Install** (several GB, because the simulator package brings PyTorch)
-
 ```bash
 git clone https://github.com/rsasaki0109/vla_ros2.git && cd vla_ros2
-source /opt/ros/jazzy/setup.bash
-python3 -m venv --system-site-packages .venv && source .venv/bin/activate
-pip install -e ".[vla-cpp-openvino]" "lerobot[libero]>=0.5.1,<0.6.0"
-python -m colcon build --base-paths ros2 --packages-up-to vla_ros2
-hf download vrfai/smolvla-libero-gguf --local-dir models   # 1.1 GB
-
-# The model server, from a vla.cpp release
-sudo apt install libzmq5
-VLA_CPP=vla.cpp-v1.0.0-linux-x86_64-cpu
-curl -L https://github.com/VinRobotics/vla.cpp/releases/download/v1.0.0/$VLA_CPP.tar.gz | tar -xz -C models
+./scripts/run_libero_demo.sh
 ```
 
-**2. Run**, each in its own terminal. In the second and third, first run
-`source /opt/ros/jazzy/setup.bash && source .venv/bin/activate && source install/setup.bash`.
+The first run installs into `.venv` and downloads the model and `vla-server` into `models/` (several GB).
+Then it starts `vla-server`, the VLA node and the simulator, prints whether the robot completed the task,
+and stops everything. It does not succeed every time.
 
 ```bash
-# Model server. Bind it to localhost: it has no authentication.
-VLA_N_THREADS=3 taskset -c 0-2 models/vla.cpp-v1.0.0-linux-x86_64-cpu/vla-server \
-  --bind tcp://127.0.0.1:5555 models/smolvla-libero.gguf
-
-# VLA node
-ros2 run vla_ros2 vla_runtime_node --ros-args \
-  --params-file ros2/vla_ros2/config/libero.example.yaml -p control_hz:=1.5
-
-# Simulated robot
-MUJOCO_GL=egl taskset -c 3 python scripts/libero_ros2_bridge.py --suite libero_goal --task 2
+./scripts/run_libero_demo.sh --suite libero_object --task 4   # another task
+OPENVINO=1 ./scripts/run_libero_demo.sh                       # faster inference
+CONTROL_HZ=3 ./scripts/run_libero_demo.sh                     # more simulator steps per second
 ```
 
-The last command prints whether the task succeeded; it does not every time. The server's
-`warmup predict failed` message is harmless. On its first start, LIBERO asks for a dataset folder;
-answer N. The `taskset` values are for a 4-core machine.
-
-`control_hz` is how many simulator steps run per second. The 3 Hz of the configuration file needs a CPU
-with AMX (`grep amx /proc/cpuinfo` prints something) and a `vla-server`
-[built on it](https://github.com/VinRobotics/vla.cpp). Next:
-[run it faster](docs/libero.md#encode-the-images-on-openvino) or
-[switch to Evo-1](docs/libero.md#swap-the-model).
+If inference is too slow for `CONTROL_HZ`, the plan runs out and tasks fail; the default 1.5 suits a CPU
+without AMX. Next: [each step by hand](docs/libero.md#start-it-by-hand),
+[more speed](docs/libero.md#encode-the-images-on-openvino) or [Evo-1](docs/libero.md#swap-the-model).
 
 ## Run it on your robot
 
