@@ -1,0 +1,13 @@
+# Evo-1 with its image encoder on OpenVINO. Load it after libero.example.yaml and
+# libero_evo1.example.yaml, and set vision_gguf to the GGUF file that vla-server serves.
+#
+#   pip install "vla_ros2[evo1-openvino]"
+vla_runtime_node:
+  ros__parameters:
+    # vision_threads: as many as vla-server uses; the two take turns.
+    model_kwargs_json: >-
+      {"model": "evo1", "action_dim": 7, "state_dim": 8, "state_key": "joint_position",
+      "image_keys": ["primary", "wrist"], "timeout_sec": 60.0,
+      "vision_gguf": "/path/to/evo1-libero.gguf", "vision_threads": 3}
+    # About 7 s per inference on three CPU cores with AMX, again about 10 steps.
+    control_hz: 1.4

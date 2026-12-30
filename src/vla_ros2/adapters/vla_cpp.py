@@ -18,6 +18,7 @@ from urllib.parse import urlsplit
 import numpy as np
 from numpy.typing import NDArray
 
+from vla_ros2.adapters.evo1_vision import Evo1Vision
 from vla_ros2.core.errors import AdapterError, ConfigurationError, MissingDependencyError
 from vla_ros2.core.model import VLAAdapter
 from vla_ros2.core.types import (
@@ -100,6 +101,8 @@ def _messages() -> tuple[Any, Any]:
             # Not sent by the adapter; scripts/compare_smolvla_backends.py fixes it.
             ("noise", 4, field_type.TYPE_FLOAT, True),
             ("request_id", 5, field_type.TYPE_UINT64, False),
+            ("precomputed_img_emb", 6, field_type.TYPE_FLOAT, True),
+            ("precomputed_img_emb_n_views", 7, field_type.TYPE_UINT32, False),
             ("attention_mask", 8, field_type.TYPE_UINT32, True),
             ("rtc", 9, field_type.TYPE_MESSAGE, False),
         ),
@@ -215,6 +218,9 @@ class VlaCppAdapter(VLAAdapter):
         state_key: str = "state",
         tokenizer: str | None = None,
         timeout_sec: float = 10.0,
+        # Evo-1 only: encode the images here on OpenVINO, from the GGUF that vla-server serves.
+        vision_gguf: str | None = None,
+        vision_threads: int | None = None,
         action_space: ActionSpace = "custom",
         control_hz: float | None = None,
         # The node always passes these; device and checkpoint are chosen by vla-server.
@@ -243,6 +249,12 @@ class VlaCppAdapter(VLAAdapter):
         if timeout_sec <= 0:
             msg = "timeout_sec must be positive"
             raise ConfigurationError(msg)
+        if vision_gguf is not None and model != "evo1":
+            msg = "vision_gguf is only supported with model='evo1'"
+            raise ConfigurationError(msg)
+        if vision_threads is not None and (vision_gguf is None or vision_threads < 1):
+            msg = "vision_threads needs vision_gguf and must be at least 1"
+            raise ConfigurationError(msg)
         _check_local(address)
 
         self._zmq, tokenizers = _import_dependencies()
@@ -253,6 +265,8 @@ class VlaCppAdapter(VLAAdapter):
             loaded = tokenizers.Tokenizer.from_pretrained(tokenizer)
         # tokenizers 1.0 moved encode() to the object returned by compile().
         self._tokenizer = loaded.compile() if hasattr(loaded, "compile") else loaded
+
+        self._vision = Evo1Vision(vision_gguf, threads=vision_threads) if vision_gguf else None
 
         self._model = model
         self._profile = profile
@@ -342,8 +356,15 @@ class VlaCppAdapter(VLAAdapter):
         views = len(images)
         if self._model == "evo1":
             # Always three views; the unused ones are black and masked.
-            blank = np.zeros((size, size, 3), dtype=np.float32)
-            images += [blank] * (EVO1_VIEWS - views)
+            if self._vision is not None:
+                features = [self._vision.encode(pixels) for pixels in images]
+                features += [self._vision.blank] * (EVO1_VIEWS - views)
+                request.precomputed_img_emb.extend(np.concatenate(features).reshape(-1).tolist())
+                request.precomputed_img_emb_n_views = EVO1_VIEWS
+                images = []
+            else:
+                blank = np.zeros((size, size, 3), dtype=np.float32)
+                images += [blank] * (EVO1_VIEWS - views)
             self._add_evo1_prompt(request, observation.instruction, views)
         else:
             prompt = observation.instruction
