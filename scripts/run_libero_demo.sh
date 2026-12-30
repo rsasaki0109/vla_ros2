@@ -7,7 +7,7 @@
 #   MODEL=evo1 ./scripts/run_libero_demo.sh                   # another model, libero_object task 0
 #
 # Options are those of scripts/libero_ros2_bridge.py and replace the default task. The first run
-# installs into .venv and downloads the model and vla-server into models/ (several GB); later runs
+# installs into .venv-libero and downloads the model and vla-server into models/ (several GB); later runs
 # start directly.
 #
 # Environment:
@@ -16,14 +16,15 @@
 #                    fast enough
 #   OPENVINO=1       encode the images on OpenVINO, which is faster (default for evo1; 0 turns it off)
 #   VLA_SERVER=PATH  use this vla-server instead of the released one
-#   VLA_ROS2_VENV    virtual environment (default: .venv)
+#   VLA_ROS2_VENV    virtual environment (default: .venv-libero)
 #
 # Do not use `set -u` — sourcing ROS setup files references unset variables.
 
 set -eo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-VENV_DIR="${VLA_ROS2_VENV:-${ROOT}/.venv}"
+VENV_DIR="${VLA_ROS2_VENV:-${ROOT}/.venv-libero}"
+WORKSPACE="${VENV_DIR}/ros2_ws"
 MODELS="${ROOT}/models"
 CONFIG="${ROOT}/ros2/vla_ros2/config"
 LOGS="${ROOT}/log/libero_demo"
@@ -82,7 +83,7 @@ GGUF="${MODELS}/${MODEL}-libero.gguf"
 command -v python3.12 >/dev/null || die "python3.12 is missing (ROS 2 Jazzy uses it)"
 missing=()
 python3.12 -c "import ensurepip" 2>/dev/null || missing+=(python3-venv)
-python3.12 -c "import colcon_core" 2>/dev/null || missing+=(python3-colcon-common-extensions)
+command -v cmake >/dev/null && command -v c++ >/dev/null || missing+=(cmake build-essential)
 command -v curl >/dev/null || missing+=(curl)
 libraries="$(PATH="${PATH}:/sbin:/usr/sbin" ldconfig -p)"
 [[ "${libraries}" == *libzmq.so.5* ]] || missing+=(libzmq5)
@@ -98,40 +99,42 @@ fi
 source "${ROS_SETUP}"
 if [[ ! -d "${VENV_DIR}" ]]; then
   log "creating ${VENV_DIR}"
-  # The ROS build tools and message packages are in the system Python.
-  python3.12 -m venv --system-site-packages "${VENV_DIR}"
+  # Without the system packages: some are too old for the simulator (coverage, matplotlib).
+  python3.12 -m venv "${VENV_DIR}"
 fi
 # shellcheck disable=SC1091
 source "${VENV_DIR}/bin/activate"
-python -c "import em, colcon_core" 2>/dev/null ||
-  die "${VENV_DIR} cannot see the system packages; set VLA_ROS2_VENV to a new directory"
 if ! python - <<'PY'
 import sys
 from importlib.metadata import PackageNotFoundError, version
 
 try:
     [version(name) for name in ("vla_ros2", "hf-libero", "openvino", "gguf", "pyzmq")]
-    ok = version("lerobot").startswith("0.5.")
+    [version(name) for name in ("catkin_pkg", "lark", "colcon-common-extensions")]
+    ok = version("lerobot").startswith("0.5.") and version("empy") == "3.3.4"
 except PackageNotFoundError:
     ok = False
 sys.exit(not ok)
 PY
 then
   log "installing Python packages (several GB, once)"
-  log "a pip message that colcon-core conflicts with setuptools is harmless"
-  pip install -e "${ROOT}[vla-cpp-openvino]" "lerobot[libero]>=0.5.1,<0.6.0"
+  # The second line builds the ROS 2 packages; ROS 2 Jazzy needs empy 3.
+  pip install -e "${ROOT}[vla-cpp-openvino]" "lerobot[libero]>=0.5.1,<0.6.0" \
+    colcon-common-extensions "empy==3.3.4" catkin_pkg lark
 fi
 
 mkdir -p "${MODELS}" "${LOGS}"
 rm -f "${LOGS}"/*.log
 log "building the ROS 2 packages"
-(cd "${ROOT}" && python -m colcon build --base-paths ros2 --packages-up-to vla_ros2) \
+python -m colcon --log-base "${WORKSPACE}/log" build --base-paths "${ROOT}/ros2" \
+  --build-base "${WORKSPACE}/build" --install-base "${WORKSPACE}/install" \
+  --packages-up-to vla_ros2 \
   >"${LOGS}/build.log" 2>&1 || {
   tail -n 20 "${LOGS}/build.log" >&2
   die "the build failed; see ${LOGS}/build.log"
 }
 # shellcheck disable=SC1091
-source "${ROOT}/install/setup.bash"
+source "${WORKSPACE}/install/setup.bash"
 
 if [[ ! -f "${GGUF}" ]]; then
   log "downloading the model (${MODEL_SIZE}, once)"
@@ -210,10 +213,12 @@ until grep -q "bound to" "${LOGS}/server.log"; do
 done
 
 # Not `ros2 run`: a signal must reach the node itself.
-"${ROOT}/install/vla_ros2/lib/vla_ros2/vla_runtime_node" --ros-args "${parameters[@]}" \
+"${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_runtime_node" --ros-args "${parameters[@]}" \
   >"${LOGS}/node.log" 2>&1 &
 node=$!
 
+# LIBERO writes its installation path to ~/.libero, where another installation may have been first.
+export LIBERO_CONFIG_PATH="${VENV_DIR}/libero"
 # Without a terminal, LIBERO does not ask for a dataset folder.
 MUJOCO_GL="${MUJOCO_GL:-egl}" "${simulator_cpus[@]}" \
   python "${ROOT}/scripts/libero_ros2_bridge.py" "${simulator_args[@]}" "$@" \

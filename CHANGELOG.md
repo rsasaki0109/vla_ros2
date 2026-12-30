@@ -11,6 +11,7 @@ All notable changes to `vla_ros2` are documented here.
   took 1.6 s instead of 3.6 s with SmolVLA, and 7 s instead of 17 s with Evo-1.
 - `scripts/run_libero_demo.sh` installs, downloads and runs the LIBERO demo with one command,
   with SmolVLA or Evo-1 (`MODEL=evo1`). A weekly workflow runs it from scratch.
+  It installs into its own environment, apart from the system Python packages and other LIBERO installations.
 - `libero_ros2_bridge.py --render-every STEPS` renders less often, so that the LIBERO demo can run at
   10 Hz. For high rates only, since the node rejects images older than 1 s. The bridge no longer
   inserts still steps after a slow rendering.

@@ -61,7 +61,7 @@ git clone https://github.com/rsasaki0109/vla_ros2.git && cd vla_ros2
 ./scripts/run_libero_demo.sh
 ```
 
-The first run installs into `.venv` and downloads the model and `vla-server` into `models/` (several GB).
+The first run installs into `.venv-libero` and downloads the model and `vla-server` into `models/` (several GB).
 Then it starts `vla-server`, the VLA node and the simulator, prints whether the robot completed the task,
 and stops everything. It does not succeed every time.
 
