@@ -6,6 +6,8 @@ All notable changes to `vla_ros2` are documented here.
 
 - `vla_cpp`: Evo-1 GGUFs (`model: evo1`), checked in the LIBERO simulator through ROS 2
   (`libero_evo1.example.yaml`, `libero_ros2_bridge.py --binary-gripper`).
+- `vla_cpp`: `vision_gguf` encodes Evo-1's images on OpenVINO (`[evo1-openvino]`,
+  `libero_evo1_openvino.example.yaml`); an inference took about 7 s instead of 17 s on a CPU with AMX.
 - Stopping a node with Ctrl+C or SIGTERM exits with code 0 instead of a traceback.
 
 ## [0.1.0] - 2026-12-30

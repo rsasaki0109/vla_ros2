@@ -46,6 +46,8 @@ openpi = ["lerobot>=0.5.1,<0.6.0"]
 smolvla = ["lerobot[smolvla]>=0.5.1,<0.6.0"]
 # Client side only; build or download vla-server from github.com/VinRobotics/vla.cpp.
 vla-cpp = ["pyzmq>=24", "protobuf>=3.20", "tokenizers>=0.15"]
+# Evo-1 image encoder on OpenVINO (vla_cpp adapter, vision_gguf).
+evo1-openvino = ["vla_ros2[vla-cpp]", "openvino>=2024.6", "gguf>=0.10"]
 playground = ["gradio>=4.0"]
 # VLM success detector (SmolVLM2). Use a separate env from [openvla], which pins
 # transformers 4.40.
@@ -54,7 +56,7 @@ groot = []
 # Optional: PyBullet sim used only by scripts/record_sim_demo.py (the README GIF).
 sim = ["pybullet>=3.2"]
 dev = [
-  "vla_ros2[vla-cpp]",
+  "vla_ros2[evo1-openvino]",
   "pytest",
   "pytest-cov",
   "ruff",
