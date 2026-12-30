@@ -1,7 +1,7 @@
 # Evo-1 with its image encoder on OpenVINO. Load it after libero.example.yaml and
 # libero_evo1.example.yaml, and set vision_gguf to the GGUF file that vla-server serves.
 #
-#   pip install "vla_ros2[evo1-openvino]"
+#   pip install "vla_ros2[vla-cpp-openvino]"
 vla_runtime_node:
   ros__parameters:
     # vision_threads: as many as vla-server uses; the two take turns.
