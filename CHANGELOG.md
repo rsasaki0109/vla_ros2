@@ -10,8 +10,12 @@ All notable changes to `vla_ros2` are documented here.
   `libero_openvino.example.yaml`, `libero_evo1_openvino.example.yaml`). On a CPU with AMX an inference
   took 1.6 s instead of 3.6 s with SmolVLA, and 7 s instead of 17 s with Evo-1.
 - `libero_ros2_bridge.py --render-every STEPS` renders less often, so that the LIBERO demo can run at
-  10 Hz. The bridge no longer inserts still steps after a slow rendering.
+  10 Hz. For high rates only, since the node rejects images older than 1 s. The bridge no longer
+  inserts still steps after a slow rendering.
 - `eval_libero.py` skips the renderings it does not need; a reset had undone that. Results do not change.
+- The README is a short overview now; the details moved to `docs/`.
+- `bootstrap_ros2_workspace.sh` builds again: its virtual environment could not see the ROS build tools.
+- The LIBERO instructions pin LeRobot 0.5, because 0.7 no longer includes the environment they use.
 - Stopping a node with Ctrl+C or SIGTERM exits with code 0 instead of a traceback.
 
 ## [0.1.0] - 2026-12-30

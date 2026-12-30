@@ -5,8 +5,8 @@ The cameras, the robot state and the instruction go to ``vla_runtime_node``; eve
 publishes advances the simulator by one 50 ms step. The node's ``control_hz`` therefore sets how
 fast the simulation runs. If actions stop, the arm holds still while the simulation goes on.
 
-Needs one Python environment with ROS 2, this package and ``"lerobot[libero]"``. Start a
-``vla-server`` with a LIBERO GGUF (SmolVLA or Evo-1) and the node with
+Needs one Python environment with ROS 2, this package and ``"lerobot[libero]>=0.5.1,<0.6.0"``.
+Start a ``vla-server`` with a LIBERO GGUF (SmolVLA or Evo-1) and the node with
 ``ros2/vla_ros2/config/libero.example.yaml``, then:
 
     MUJOCO_GL=egl python scripts/libero_ros2_bridge.py --suite libero_goal --task 2
@@ -152,7 +152,8 @@ def main() -> None:
         default=1,
         metavar="STEPS",
         help="publish the images and the state only every STEPS steps; rendering takes most of "
-        "the time, but the policy then sees up to STEPS - 1 steps into the past",
+        "the time, but the policy then sees up to STEPS - 1 steps into the past. The node stops "
+        "when images are older than stale_image_timeout_sec: keep STEPS / control_hz well below it",
     )
     parser.add_argument("--startup-timeout", type=float, default=120.0)
     parser.add_argument("--states", type=Path, help="save the run for record_libero_montage.py")

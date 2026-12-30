@@ -6,7 +6,7 @@ inference, so modes and backends are compared on equal terms. Chunks go through 
 ``ActionChunkBuffer`` that ``vla_runtime_node`` uses. Inference latency is counted in control
 steps, not measured, so the result does not depend on how fast this machine is.
 
-    pip install "vla_ros2[smolvla]" "lerobot[libero]"
+    pip install "vla_ros2[smolvla]" "lerobot[libero]>=0.5.1,<0.6.0"
     MUJOCO_GL=egl python scripts/eval_libero.py --backend smolvla --pretrained <checkpoint> \\
         --modes sync async rtc --output libero.jsonl
 

@@ -61,7 +61,8 @@ fi
 if [[ "${SKIP_PIP}" != "1" ]]; then
   if [[ ! -d "${VENV_DIR}" ]]; then
     log "creating venv at ${VENV_DIR}"
-    python3 -m venv "${VENV_DIR}"
+    # The ROS build tools and message packages are in the system Python.
+    python3 -m venv --system-site-packages "${VENV_DIR}"
   fi
   # shellcheck disable=SC1091
   source "${VENV_DIR}/bin/activate"
@@ -73,7 +74,8 @@ fi
 if [[ "${SKIP_BUILD}" != "1" ]]; then
   cd "${REPO_ROOT}"
   log "colcon build profile=${PROFILE}"
-  colcon build --base-paths "${REPO_ROOT}/ros2" "${COLCON_EXTRA[@]}"
+  # Through this Python, so that the installed nodes run in the venv.
+  python3 -m colcon build --base-paths "${REPO_ROOT}/ros2" "${COLCON_EXTRA[@]}"
 fi
 
 cat <<EOF
@@ -81,7 +83,6 @@ cat <<EOF
 Bootstrap complete (profile=${PROFILE}).
 
   source ${REPO_ROOT}/install/setup.bash
-  export PYTHONPATH="${REPO_ROOT}/src:\${PYTHONPATH}"
 
 Smoke test:
   ros2 launch vla_ros2 smoke.launch.py
