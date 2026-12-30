@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -34,3 +34,4 @@ class RuntimeNodeParams:
     rtc_overlap_steps: int = 0
     chunk_refill_steps: int = -1
     model_kwargs_json: str = ""
+    extra_image_topics: dict[str, str] = field(default_factory=dict)

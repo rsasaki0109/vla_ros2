@@ -3,8 +3,9 @@
 Chunked policies (SmolVLA predicts 50 steps per call) are slow per call but cover
 many control ticks. Executing one buffered action per tick and requesting the
 next chunk before the buffer runs dry keeps the robot moving through inference.
-A chunk inferred from an observation taken ``k`` ticks ago starts ``k`` steps in,
-because those steps are already in the past (latency compensation). Continuous
+A chunk inferred from an observation after which ``k`` actions were executed starts
+``k`` steps in, because those steps are already in the past (latency compensation).
+Ticks without an action do not count: the robot stood still. Continuous
 output therefore needs chunks of at least twice the inference latency in ticks:
 the first half goes stale in flight, the second half covers the next inference.
 
@@ -43,6 +44,8 @@ class ActionChunkBuffer:
         self.stale_steps_dropped = 0
         self.starved_ticks = 0
         self.chunks_received = 0
+        #: Actions handed out so far; the tick count to pass to :meth:`push`.
+        self.executed = 0
 
     @property
     def remaining(self) -> int:
@@ -93,6 +96,7 @@ class ActionChunkBuffer:
         if not self._actions:
             self.starved_ticks += 1
             return None
+        self.executed += 1
         return self._actions.popleft()
 
     def clear(self) -> None:

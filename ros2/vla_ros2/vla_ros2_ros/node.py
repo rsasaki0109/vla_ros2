@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import Future, ThreadPoolExecutor
+from functools import partial
 from time import perf_counter
 from typing import Any
 
@@ -47,11 +48,12 @@ class VLARuntimeNode(Node):
         self._latest_instruction_source = "none"
         self._latest_joint_state: JointState | None = None
         self._latest_image_received_at: float | None = None
+        # Further cameras by image name: (message, receive time).
+        self._extra_images: dict[str, tuple[Image, float]] = {}
         self._latest_instruction_received_at: float | None = None
         self._pending: Future[VLAAction | VLAActionChunk] | None = None
         self._executor = ThreadPoolExecutor(max_workers=1)
         self._chunk_buffer = ActionChunkBuffer()
-        self._tick_index = 0
         self._pending_observed_tick = 0
         self._discard_pending = False
         self._latencies_ms: list[float] = []
@@ -86,6 +88,8 @@ class VLARuntimeNode(Node):
             raise ValueError(msg)
 
         self.create_subscription(Image, self.params.image_topic, self._image_cb, image_qos())
+        for name, topic in self.params.extra_image_topics.items():
+            self.create_subscription(Image, topic, partial(self._extra_image_cb, name), image_qos())
         self._create_instruction_subscription()
         self.create_subscription(
             JointState,
@@ -184,9 +188,24 @@ class VLARuntimeNode(Node):
             "rtc_overlap_steps": 0,
             # Extra adapter kwargs as a JSON object, e.g. '{"chunk_size": 10}'.
             "model_kwargs_json": "",
+            # Cameras besides image_topic (which the model sees as "primary"), as a JSON
+            # object from image name to topic, e.g. '{"wrist": "/wrist/image_raw"}'.
+            # All of them are required, and the oldest one counts for the stale check.
+            "extra_image_topics_json": "",
         }
         for name, value in defaults.items():
             self.declare_parameter(name, value)
+
+    @staticmethod
+    def _parse_extra_image_topics(value: str) -> dict[str, str]:
+        topics = json.loads(value) if value else {}
+        if not isinstance(topics, dict) or not all(
+            isinstance(topic, str) and topic for topic in topics.values()
+        ):
+            raise ValueError("extra_image_topics_json must map image names to topics")
+        if "primary" in topics:
+            raise ValueError("the 'primary' image comes from image_topic")
+        return topics
 
     def _read_params(self) -> RuntimeNodeParams:
         def value(name: str) -> Any:
@@ -238,6 +257,9 @@ class VLARuntimeNode(Node):
             chunk_refill_steps=int(value("chunk_refill_steps")),
             rtc_overlap_steps=int(value("rtc_overlap_steps")),
             model_kwargs_json=str(value("model_kwargs_json") or ""),
+            extra_image_topics=self._parse_extra_image_topics(
+                str(value("extra_image_topics_json") or "")
+            ),
         )
 
     def _image_cb(self, msg: Image) -> None:
@@ -245,6 +267,19 @@ class VLARuntimeNode(Node):
             self._dropped_frames += 1
         self._latest_image = msg
         self._latest_image_received_at = perf_counter()
+
+    def _extra_image_cb(self, name: str, msg: Image) -> None:
+        self._extra_images[name] = (msg, perf_counter())
+
+    def _image_age_sec(self) -> float | None:
+        """Age of the oldest camera image; ``None`` if a required one never came."""
+
+        received = [at for _, at in self._extra_images.values()]
+        if self._latest_image_received_at is not None:
+            received.append(self._latest_image_received_at)
+        elif self.params.require_image:
+            return None
+        return self._age_sec(min(received, default=None))
 
     def _instruction_cb(self, msg: String) -> None:
         self._set_instruction(
@@ -307,7 +342,7 @@ class VLARuntimeNode(Node):
         # Delegate to the pure, unit-tested staleness watchdog so the published status
         # text stays consistent with the core guard.
         return evaluate_watchdog(
-            image_age_sec=self._age_sec(self._latest_image_received_at),
+            image_age_sec=self._image_age_sec(),
             instruction_age_sec=self._age_sec(self._latest_instruction_received_at),
             config=WatchdogConfig(
                 require_image=self.params.require_image,
@@ -322,7 +357,6 @@ class VLARuntimeNode(Node):
     def _tick(self) -> None:
         if self.params.async_chunks:
             self._tick_async()
-            self._tick_index += 1
             return
         if self._pending is not None:
             if self._pending.done():
@@ -384,7 +418,7 @@ class VLARuntimeNode(Node):
                 self._chunk_buffer.push(
                     prediction,
                     observed_tick=self._pending_observed_tick,
-                    current_tick=self._tick_index,
+                    current_tick=self._chunk_buffer.executed,
                 )
                 threshold = self._chunk_refill_threshold()
                 if self._chunk_buffer.remaining < threshold:
@@ -433,7 +467,7 @@ class VLARuntimeNode(Node):
                         control_hz=self.params.control_hz,
                         overlap_steps=self.params.rtc_overlap_steps,
                     )
-                self._pending_observed_tick = self._tick_index
+                self._pending_observed_tick = self._chunk_buffer.executed
                 self._pending = self._executor.submit(self._predict_timed, observation, previous)
 
         action = self._chunk_buffer.pop()
@@ -458,6 +492,10 @@ class VLARuntimeNode(Node):
         images: dict[str, Any] = {}
         if self._latest_image is not None:
             images["primary"] = ros_image_to_numpy(self._latest_image)
+        for name, topic in self.params.extra_image_topics.items():
+            if name not in self._extra_images:
+                raise ValueError(f"no image {name!r} on {topic} yet")
+            images[name] = ros_image_to_numpy(self._extra_images[name][0])
         state: dict[str, Any] = {}
         if self._latest_joint_state is not None:
             state["joint_names"] = list(self._latest_joint_state.name)
@@ -584,7 +622,7 @@ class VLARuntimeNode(Node):
                     "clip_actions": self.params.clip_actions,
                     "clipped_actions": self._clip_guard.clipped_actions,
                     "rejected_predictions": self._clip_guard.rejected_predictions,
-                    "image_age_sec": self._age_sec(self._latest_image_received_at),
+                    "image_age_sec": self._image_age_sec(),
                     "instruction_age_sec": self._age_sec(self._latest_instruction_received_at),
                     "pending_inference": self._pending is not None,
                     "inferences": self._inferences,

@@ -117,3 +117,16 @@ def test_continuation_never_reaches_past_the_plan() -> None:
     previous = buffer.continuation(avg_latency_ms=500.0, control_hz=10.0, overlap_steps=4)
     assert previous is not None
     assert (previous.inference_delay, previous.execution_horizon) == (3, 3)
+
+
+def test_only_executed_actions_make_a_chunk_stale() -> None:
+    buffer = ActionChunkBuffer()
+    observed = buffer.executed
+    for _ in range(4):  # waiting for the first inference: the robot stands still
+        assert buffer.pop() is None
+    assert buffer.push(_chunk(0, 6), observed_tick=observed, current_tick=buffer.executed) == 0
+
+    observed = buffer.executed
+    for _ in range(8):  # six actions, then the buffer is dry for two ticks
+        buffer.pop()
+    assert buffer.push(_chunk(0, 10), observed_tick=observed, current_tick=buffer.executed) == 6
