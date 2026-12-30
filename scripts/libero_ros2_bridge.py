@@ -6,7 +6,7 @@ publishes advances the simulator by one 50 ms step. The node's ``control_hz`` th
 fast the simulation runs. If actions stop, the arm holds still while the simulation goes on.
 
 Needs one Python environment with ROS 2, this package and ``"lerobot[libero]"``. Start a
-``vla-server`` with a LIBERO SmolVLA GGUF and the node with
+``vla-server`` with a LIBERO GGUF (SmolVLA or Evo-1) and the node with
 ``ros2/vla_ros2/config/libero.example.yaml``, then:
 
     MUJOCO_GL=egl python scripts/libero_ros2_bridge.py --suite libero_goal --task 2
@@ -34,9 +34,10 @@ STATE_NAMES = ["x", "y", "z", "rx", "ry", "rz", "finger_1", "finger_2"]
 
 
 class LiberoBridge(Node):
-    def __init__(self, task: Task, episode: int) -> None:
+    def __init__(self, task: Task, episode: int, *, binary_gripper: bool = False) -> None:
         super().__init__("libero_bridge")
         self.task = task
+        self.binary_gripper = binary_gripper
         self.camera_pubs = {
             "image": self.create_publisher(Image, f"{PREFIX}/agentview/image_raw", image_qos()),
             "image2": self.create_publisher(Image, f"{PREFIX}/wrist/image_raw", image_qos()),
@@ -73,8 +74,11 @@ class LiberoBridge(Node):
         self._last_action_at = monotonic()
         if self.first_action_at is None:
             self.first_action_at = self._last_action_at
-        self._gripper = msg.data[6]
-        self._step(np.array(msg.data))
+        action = np.array(msg.data)
+        if self.binary_gripper:
+            action[6] = -1.0 if action[6] > 0.5 else 1.0
+        self._gripper = action[6]
+        self._step(action)
 
     def _step(self, action: Any) -> None:
         if self.done:
@@ -130,13 +134,18 @@ def main() -> None:
     parser.add_argument("--suite", choices=SUITES, default="libero_goal")
     parser.add_argument("--task", type=int, default=0)
     parser.add_argument("--episode", type=int, default=0, help="initial state")
+    parser.add_argument(
+        "--binary-gripper",
+        action="store_true",
+        help="the policy's gripper value is 1 for open and 0 for closed (Evo-1)",
+    )
     parser.add_argument("--startup-timeout", type=float, default=120.0)
     parser.add_argument("--states", type=Path, help="save the run for record_libero_montage.py")
     args = parser.parse_args()
 
     rclpy.init()
     task = Task(args.suite, args.task)
-    node = LiberoBridge(task, args.episode)
+    node = LiberoBridge(task, args.episode, binary_gripper=args.binary_gripper)
     try:
         node.run(args.startup_timeout)
         assert node.status is not None and node.first_action_at is not None

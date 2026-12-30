@@ -4,6 +4,9 @@ All notable changes to `vla_ros2` are documented here.
 
 ## [Unreleased]
 
+- `vla_cpp`: Evo-1 GGUFs (`model: evo1`), checked in the LIBERO simulator through ROS 2
+  (`libero_evo1.example.yaml`, `libero_ros2_bridge.py --binary-gripper`).
+
 ## [0.1.0] - 2026-12-30
 
 First release. The project was `vla_zoo`, a broad runtime / benchmark / adapter hub, and now does

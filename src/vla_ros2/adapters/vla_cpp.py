@@ -1,15 +1,15 @@
-"""SmolVLA through a vla.cpp server (https://github.com/VinRobotics/vla.cpp) on this machine.
+"""SmolVLA or Evo-1 through a local vla.cpp server (https://github.com/VinRobotics/vla.cpp).
 
 ``vla-server`` runs the policy from a GGUF file, so the robot needs neither PyTorch nor
-LeRobot. This adapter does what LeRobot's preprocessor does for SmolVLA (resize with
-padding, newline-terminated prompt) and talks to the server over ZeroMQ. State
-normalization and action un-normalization happen in the server, with the statistics
-stored in the GGUF.
+LeRobot. This adapter prepares the images and the prompt as the model expects and talks to
+the server over ZeroMQ. State normalization and action un-normalization happen in the
+server, with the statistics stored in the GGUF.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -30,12 +30,29 @@ from vla_ros2.core.types import (
 )
 
 DEFAULT_ADDRESS = "tcp://127.0.0.1:5555"
-DEFAULT_TOKENIZER = "HuggingFaceTB/SmolVLM2-500M-Instruct"
-IMAGE_SIZE = 512
-MAX_STATE_DIM = 32
-MAX_PROMPT_TOKENS = 48
+MAX_PROMPT_TOKENS = 48  # SmolVLA
+# Evo-1: every image is IMAGE_TOKENS placeholders in a prompt of at most PROMPT_LENGTH tokens.
+EVO1_VIEWS = 3
+EVO1_IMAGE_TOKEN = "<IMG_CONTEXT>"
+EVO1_IMAGE_TOKENS = 256
+EVO1_PROMPT_LENGTH = 1024
 _ENCODING_F32_RGB_01 = 2
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
+
+
+@dataclass(frozen=True)
+class _Model:
+    title: str
+    tokenizer: str
+    image_size: int
+    state_width: int  # the server wants the state padded to this
+    max_images: int | None = None
+
+
+MODELS = {
+    "smolvla": _Model("SmolVLA", "HuggingFaceTB/SmolVLM2-500M-Instruct", 512, 32),
+    "evo1": _Model("Evo-1", "OpenGVLab/InternVL3-1B", 448, 24, max_images=EVO1_VIEWS),
+}
 
 
 def _import_dependencies() -> tuple[Any, Any]:
@@ -83,6 +100,7 @@ def _messages() -> tuple[Any, Any]:
             # Not sent by the adapter; scripts/compare_smolvla_backends.py fixes it.
             ("noise", 4, field_type.TYPE_FLOAT, True),
             ("request_id", 5, field_type.TYPE_UINT64, False),
+            ("attention_mask", 8, field_type.TYPE_UINT32, True),
             ("rtc", 9, field_type.TYPE_MESSAGE, False),
         ),
         "PredictResponse": (
@@ -153,42 +171,49 @@ def _axis_weights(source: int, target: int) -> tuple[Any, Any, NDArray[np.float3
     return low, np.minimum(low + 1, source - 1), (position - low).astype(np.float32)
 
 
+def _resize(image: NDArray[np.float32], height: int, width: int) -> NDArray[np.float32]:
+    """Bilinear, half-pixel centers, no antialiasing (torch ``interpolate``, OpenCV)."""
+
+    if image.shape[:2] == (height, width):
+        return image
+    low, high, weight = _axis_weights(image.shape[0], height)
+    weight = weight[:, None, None]
+    image = image[low] * (1 - weight) + image[high] * weight
+    low, high, weight = _axis_weights(image.shape[1], width)
+    weight = weight[None, :, None]
+    resized: NDArray[np.float32] = image[:, low] * (1 - weight) + image[:, high] * weight
+    return resized
+
+
 def resize_with_pad(image: NDArray[np.float32], size: int) -> NDArray[np.float32]:
     """Fit an HWC image into ``size`` x ``size``, padding the left and top with zeros.
 
-    Matches LeRobot's SmolVLA ``resize_with_pad`` (bilinear, half-pixel centers, no
-    antialiasing).
+    Matches LeRobot's SmolVLA ``resize_with_pad``.
     """
 
     height, width = image.shape[:2]
     ratio = max(height, width) / size
     new_height, new_width = max(int(height / ratio), 1), max(int(width / ratio), 1)
-    if (new_height, new_width) != (height, width):
-        low, high, weight = _axis_weights(height, new_height)
-        weight = weight[:, None, None]
-        image = image[low] * (1 - weight) + image[high] * weight
-        low, high, weight = _axis_weights(width, new_width)
-        weight = weight[None, :, None]
-        image = image[:, low] * (1 - weight) + image[:, high] * weight
     padded = np.zeros((size, size, 3), dtype=np.float32)
-    padded[size - new_height :, size - new_width :] = image
+    padded[size - new_height :, size - new_width :] = _resize(image, new_height, new_width)
     return padded
 
 
 class VlaCppAdapter(VLAAdapter):
-    """Client for a local ``vla-server`` that serves a SmolVLA GGUF."""
+    """Client for a local ``vla-server`` that serves a SmolVLA or Evo-1 GGUF."""
 
     name = "vla-cpp"
 
     def __init__(
         self,
         *,
+        model: str = "smolvla",
         action_dim: int | None = None,
         state_dim: int | None = None,
         address: str = DEFAULT_ADDRESS,
         image_keys: Sequence[str] = ("primary",),
         state_key: str = "state",
-        tokenizer: str = DEFAULT_TOKENIZER,
+        tokenizer: str | None = None,
         timeout_sec: float = 10.0,
         action_space: ActionSpace = "custom",
         control_hz: float | None = None,
@@ -197,15 +222,23 @@ class VlaCppAdapter(VLAAdapter):
         pretrained: str | None = None,
         unnorm_key: str | None = None,
     ) -> None:
+        if model not in MODELS:
+            # The server does not report which model it serves.
+            msg = f"model must be one of {sorted(MODELS)}, got {model!r}"
+            raise ConfigurationError(msg)
+        profile = MODELS[model]
         if action_dim is None or state_dim is None:
-            # The server pads both to 32 and cannot report the real sizes.
+            # The server pads both and cannot report the real sizes.
             msg = "the vla.cpp adapter needs action_dim and state_dim of the served checkpoint"
             raise ConfigurationError(msg)
-        if not 1 <= state_dim <= MAX_STATE_DIM:
-            msg = f"state_dim must be in [1, {MAX_STATE_DIM}], got {state_dim}"
+        if not 1 <= state_dim <= profile.state_width:
+            msg = f"state_dim must be in [1, {profile.state_width}], got {state_dim}"
             raise ConfigurationError(msg)
         if isinstance(image_keys, str) or not image_keys:
             msg = "image_keys must be a non-empty list of observation image names"
+            raise ConfigurationError(msg)
+        if profile.max_images is not None and len(image_keys) > profile.max_images:
+            msg = f"{profile.title} takes at most {profile.max_images} images"
             raise ConfigurationError(msg)
         if timeout_sec <= 0:
             msg = "timeout_sec must be positive"
@@ -213,6 +246,7 @@ class VlaCppAdapter(VLAAdapter):
         _check_local(address)
 
         self._zmq, tokenizers = _import_dependencies()
+        tokenizer = tokenizer or profile.tokenizer
         if Path(tokenizer).is_file():
             loaded = tokenizers.Tokenizer.from_file(tokenizer)
         else:
@@ -220,6 +254,8 @@ class VlaCppAdapter(VLAAdapter):
         # tokenizers 1.0 moved encode() to the object returned by compile().
         self._tokenizer = loaded.compile() if hasattr(loaded, "compile") else loaded
 
+        self._model = model
+        self._profile = profile
         self.address = address
         self.image_keys = tuple(image_keys)
         self.state_key = state_key
@@ -245,7 +281,9 @@ class VlaCppAdapter(VLAAdapter):
                 action_space=action_space,
                 shape=(int(action_dim),),
                 control_hz=control_hz,
-                description="SmolVLA action from vla.cpp; semantics are checkpoint specific.",
+                description=(
+                    f"{profile.title} action from vla.cpp; semantics are checkpoint specific."
+                ),
             ),
             metadata={"address": address, "image_keys": self.image_keys, "state_key": state_key},
         )
@@ -261,31 +299,61 @@ class VlaCppAdapter(VLAAdapter):
         if state.size != self.state_dim:
             msg = f"state {self.state_key!r} has {state.size} values, expected {self.state_dim}"
             raise ValueError(msg)
-        padded = np.zeros(MAX_STATE_DIM, dtype=np.float32)
+        padded = np.zeros(self._profile.state_width, dtype=np.float32)
         padded[: state.size] = state
         return padded
 
-    def _build_request(self, observation: VLAObservation) -> Any:
-        request = _messages()[0]()
-        for key in self.image_keys:
-            image = observation.images.get(key)
-            if image is None:
-                msg = f"observation has no image {key!r}; got {sorted(observation.images)}"
-                raise ValueError(msg)
-            pixels = resize_with_pad(_to_rgb01(image, key=key), IMAGE_SIZE)
-            request.images.add(
-                encoding=_ENCODING_F32_RGB_01,
-                height=IMAGE_SIZE,
-                width=IMAGE_SIZE,
-                data=pixels.tobytes(),
-            )
-        prompt = observation.instruction
-        if not prompt.endswith("\n"):
-            prompt += "\n"
+    def _image(self, observation: VLAObservation, key: str) -> NDArray[np.float32]:
+        image = observation.images.get(key)
+        if image is None:
+            msg = f"observation has no image {key!r}; got {sorted(observation.images)}"
+            raise ValueError(msg)
+        pixels = _to_rgb01(image, key=key)
+        size = self._profile.image_size
+        if self._model == "evo1":
+            # Stretched, and with red and blue swapped, as in Evo-1's own evaluation.
+            return np.ascontiguousarray(_resize(pixels, size, size)[..., ::-1])
+        return resize_with_pad(pixels, size)
+
+    def _tokens(self, prompt: str) -> list[int]:
         encoding = self._tokenizer.encode(prompt)
         # tokenizer.json may enable padding; the server wants the real tokens only.
-        tokens = [t for t, used in zip(encoding.ids, encoding.attention_mask, strict=True) if used]
-        request.lang_tokens.extend(tokens[:MAX_PROMPT_TOKENS])
+        return [t for t, used in zip(encoding.ids, encoding.attention_mask, strict=True) if used]
+
+    def _add_evo1_prompt(self, request: Any, instruction: str, views: int) -> None:
+        image = f"<img>{EVO1_IMAGE_TOKEN * EVO1_IMAGE_TOKENS}</img>"
+        prompt = "".join(f"Image-{i + 1}: {image}\n" for i in range(EVO1_VIEWS))
+        tokens = self._tokens(prompt + instruction.strip())[:EVO1_PROMPT_LENGTH]
+        image_token = self._tokenizer.token_to_id(EVO1_IMAGE_TOKEN)
+        positions = [i for i, token in enumerate(tokens) if token == image_token]
+        if len(positions) != EVO1_VIEWS * EVO1_IMAGE_TOKENS:
+            msg = "the tokenizer does not produce Evo-1 image tokens; use OpenGVLab/InternVL3-1B"
+            raise AdapterError(msg)
+        mask = [1] * len(tokens) + [0] * (EVO1_PROMPT_LENGTH - len(tokens))
+        for position in positions[views * EVO1_IMAGE_TOKENS :]:
+            mask[position] = 0
+        request.lang_tokens.extend(tokens)
+        request.attention_mask.extend(mask)
+
+    def _build_request(self, observation: VLAObservation) -> Any:
+        request = _messages()[0]()
+        size = self._profile.image_size
+        images = [self._image(observation, key) for key in self.image_keys]
+        views = len(images)
+        if self._model == "evo1":
+            # Always three views; the unused ones are black and masked.
+            blank = np.zeros((size, size, 3), dtype=np.float32)
+            images += [blank] * (EVO1_VIEWS - views)
+            self._add_evo1_prompt(request, observation.instruction, views)
+        else:
+            prompt = observation.instruction
+            if not prompt.endswith("\n"):
+                prompt += "\n"
+            request.lang_tokens.extend(self._tokens(prompt)[:MAX_PROMPT_TOKENS])
+        for pixels in images:
+            request.images.add(
+                encoding=_ENCODING_F32_RGB_01, height=size, width=size, data=pixels.tobytes()
+            )
         request.state.extend(self._state(observation).tolist())
         self._request_id += 1
         request.request_id = self._request_id

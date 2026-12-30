@@ -237,11 +237,11 @@ see [ros2/SIM.md](ros2/SIM.md).
 | out | `/vla/task_status` | `vla_ros2_msgs/VLATaskStatus` (VLM success detector, optional) |
 | out | `/diagnostics` | `diagnostic_msgs/DiagnosticArray` |
 
-### SmolVLA without PyTorch (vla.cpp, experimental)
+### SmolVLA or Evo-1 without PyTorch (vla.cpp, experimental)
 
 The `vla_cpp` adapter sends observations to a [vla.cpp](https://github.com/VinRobotics/vla.cpp)
-`vla-server` running a SmolVLA GGUF **on the same machine**; addresses on other hosts are
-refused. Only SmolVLA is supported.
+`vla-server` running a SmolVLA or [Evo-1](https://github.com/MINT-SJTU/Evo-1) GGUF **on the same
+machine**; addresses on other hosts are refused.
 
 ```bash
 pip install -e ".[vla-cpp]"
@@ -257,6 +257,8 @@ ros2 run vla_ros2 vla_runtime_node --ros-args \
 
 - `action_dim` and `state_dim` are the checkpoint's real sizes. `vla-server` prints them at
   startup (`real_state_dim=8 real_action_dim=7`).
+- `model` is `smolvla` (default) or `evo1` and must match the served GGUF: images and prompt are
+  prepared differently.
 - `state_key: joint_position` passes `/joint_states` through unchanged. Order and units must
   match the training data; nothing is converted.
 - `image_topic` is the image `primary`. Add further cameras with
@@ -273,7 +275,7 @@ two images. Details: [`notes/2026-12-27_vla_cpp_adapter.md`](notes/2026-12-27_vl
 
 `scripts/libero_ros2_bridge.py` puts a [LIBERO](https://libero-project.github.io/) scene on ROS 2
 topics: two cameras, the robot state and the instruction go to `vla_runtime_node`, and its actions
-move the simulated arm. The model is SmolVLA through `vla_cpp`.
+move the simulated arm. The model is SmolVLA or Evo-1 through `vla_cpp`.
 
 ```bash
 # In one Python 3.12 environment with ROS 2 Jazzy sourced and this workspace built
@@ -288,6 +290,21 @@ MUJOCO_GL=egl python scripts/libero_ros2_bridge.py --suite libero_goal --task 2
 The simulator advances one 50 ms step per action, so `control_hz` sets how slowly it runs: the
 example uses 3 Hz, about 1/7 of real time, to match a 3.5 s inference on three CPU cores. On a
 4-core machine keep the server and the simulator on separate cores (`taskset`, `VLA_N_THREADS=3`).
+
+To swap SmolVLA for Evo-1, change three things; topics, state and safety limits stay the same:
+
+```bash
+vla-server --bind tcp://127.0.0.1:5555 -hf vrfai/evo1-libero-gguf
+ros2 run vla_ros2 vla_runtime_node --ros-args \
+  --params-file ros2/vla_ros2/config/libero.example.yaml \
+  --params-file ros2/vla_ros2/config/libero_evo1.example.yaml
+MUJOCO_GL=egl python scripts/libero_ros2_bridge.py --suite libero_object --task 0 --binary-gripper
+```
+
+Evo-1 completed 8 of 10 `libero_object` tasks this way (one run each,
+[note](notes/2026-12-30_evo1_over_ros2.md)). One inference takes about 17 s on three CPU cores, so the
+example runs at 0.6 Hz, about 1/33 of real time. With `--binary-gripper` the simulator side reads
+Evo-1's gripper value (1 open, 0 closed).
 
 ### Async chunk execution
 
