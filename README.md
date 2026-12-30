@@ -364,6 +364,10 @@ motion smoother, but neither effect on success is established with this many sce
 [`scripts/eval_libero.py`](scripts/eval_libero.py). Details:
 [`notes/2026-12-30_libero_success_rate.md`](notes/2026-12-30_libero_success_rate.md).
 
+Through the ROS 2 node, RTC did not raise success either: 10/20 without and 6/20 with it on the same
+`libero_object` scenes (p = 0.29), so the LIBERO example config leaves it off. Details:
+[`notes/2026-12-30_rtc_over_ros2.md`](notes/2026-12-30_rtc_over_ros2.md).
+
 ### Safety
 
 - `dry_run` defaults to `true`; actions are not published until you opt in.
