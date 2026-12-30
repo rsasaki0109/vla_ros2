@@ -9,18 +9,16 @@ If the bridge dies, the repeats end and Servo's own timeout stops the arm.
 from __future__ import annotations
 
 import math
-from contextlib import suppress
 from time import monotonic
 
-import rclpy
 from geometry_msgs.msg import TwistStamped
-from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from vla_ros2_msgs.msg import VLAAction
 
 from vla_ros2_ros.action_parse import parse_action_fields
 from vla_ros2_ros.qos import action_qos
 from vla_ros2_ros.servo_command import RejectedAction, ServoCommand, servo_command
+from vla_ros2_ros.spin import spin_node
 
 _STOP_MESSAGES = 10
 
@@ -122,19 +120,7 @@ class VLAServoBridgeNode(Node):
 
 
 def main(args: list[str] | None = None) -> None:
-    rclpy.init(args=args)
-    node = None
-    try:
-        node = VLAServoBridgeNode()
-        rclpy.spin(node)
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
-    finally:
-        if node is not None:
-            with suppress(Exception):
-                node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    spin_node(VLAServoBridgeNode, args)
 
 
 if __name__ == "__main__":

@@ -1,19 +1,15 @@
 from __future__ import annotations
 
 import json
-from contextlib import suppress
 from pathlib import Path
 from time import monotonic
 
-import rclpy
 from builtin_interfaces.msg import Time
-from rclpy._rclpy_pybind11 import RCLError
-from rclpy.exceptions import ROSInterruptException
-from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from vla_ros2_msgs.msg import VLAAction, VLAStatus
 
 from vla_ros2_ros.qos import action_qos, status_qos
+from vla_ros2_ros.spin import spin_node
 
 
 def _bool_param(value: object) -> bool:
@@ -276,18 +272,4 @@ class VLAActionReplayNode(Node):
 
 
 def main(args: list[str] | None = None) -> None:
-    rclpy.init(args=args)
-    node = VLAActionReplayNode()
-    try:
-        rclpy.spin(node)
-    except (KeyboardInterrupt, ExternalShutdownException, ROSInterruptException):
-        pass
-    except RCLError as exc:
-        message = str(exc)
-        if "context is not valid" not in message and "rcl_shutdown already called" not in message:
-            raise
-    finally:
-        with suppress(RCLError):
-            node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    spin_node(VLAActionReplayNode, args)

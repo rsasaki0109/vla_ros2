@@ -10,7 +10,6 @@ import json
 from typing import Any
 
 import numpy as np
-import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import Image, JointState
 from vla_ros2_msgs.msg import VLAInstruction
@@ -18,6 +17,7 @@ from vla_ros2_msgs.msg import VLAInstruction
 from vla_ros2.sim.gazebo_smolvla import gazebo_joints_to_smolvla_state
 from vla_ros2.sim.so100_kinematic import observation_images, scene_from_dataset_state
 from vla_ros2_ros.qos import action_qos, image_qos, instruction_qos
+from vla_ros2_ros.spin import spin_node
 
 
 class VLASmolVLAInputNode(Node):
@@ -124,14 +124,7 @@ class VLASmolVLAInputNode(Node):
 
 
 def main(args: list[str] | None = None) -> None:
-    rclpy.init(args=args)
-    node = VLASmolVLAInputNode()
-    try:
-        rclpy.spin(node)
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    spin_node(VLASmolVLAInputNode, args)
 
 
 if __name__ == "__main__":

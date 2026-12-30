@@ -3,12 +3,12 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import Image, JointState
 from vla_ros2_msgs.msg import VLAInstruction
 
 from vla_ros2_ros.qos import action_qos, image_qos, instruction_qos
+from vla_ros2_ros.spin import spin_node
 
 
 class VLASmokeInputNode(Node):
@@ -138,11 +138,4 @@ class VLASmokeInputNode(Node):
 
 
 def main(args: list[str] | None = None) -> None:
-    rclpy.init(args=args)
-    node = VLASmokeInputNode()
-    try:
-        rclpy.spin(node)
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    spin_node(VLASmokeInputNode, args)

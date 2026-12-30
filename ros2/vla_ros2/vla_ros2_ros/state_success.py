@@ -11,7 +11,6 @@ import json
 from dataclasses import asdict
 from typing import Any
 
-import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
@@ -20,6 +19,7 @@ from vla_ros2_msgs.msg import VLATaskStatus as VLATaskStatusMsg
 
 from vla_ros2.task_success import GraspReleaseConfig, GraspReleaseDetector
 from vla_ros2_ros.qos import action_qos, instruction_qos, status_qos
+from vla_ros2_ros.spin import spin_node
 
 # SO-100 order used by LeRobot: five arm joints then the gripper.
 DEFAULT_STATE_JOINTS = [
@@ -130,14 +130,7 @@ class StateSuccessNode(Node):
 
 
 def main(args: list[str] | None = None) -> None:
-    rclpy.init(args=args)
-    node = StateSuccessNode()
-    try:
-        rclpy.spin(node)
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    spin_node(StateSuccessNode, args)
 
 
 if __name__ == "__main__":

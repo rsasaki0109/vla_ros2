@@ -14,7 +14,6 @@ import json
 from time import monotonic
 from typing import Any
 
-import rclpy
 from rclpy.node import Node
 from std_msgs.msg import String
 from vla_ros2_msgs.msg import VLAInstruction as VLAInstructionMsg
@@ -23,6 +22,7 @@ from vla_ros2_msgs.msg import VLATaskStatus as VLATaskStatusMsg
 from vla_ros2.planner import load_planner
 from vla_ros2.sequencer import SequenceStep, TaskSequencer, resolve_steps
 from vla_ros2_ros.qos import instruction_qos, status_qos
+from vla_ros2_ros.spin import spin_node
 
 
 class TaskSequencerNode(Node):
@@ -133,14 +133,7 @@ class TaskSequencerNode(Node):
 
 
 def main(args: list[str] | None = None) -> None:
-    rclpy.init(args=args)
-    node = TaskSequencerNode()
-    try:
-        rclpy.spin(node)
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    spin_node(TaskSequencerNode, args)
 
 
 if __name__ == "__main__":

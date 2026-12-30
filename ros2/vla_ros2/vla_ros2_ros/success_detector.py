@@ -13,7 +13,6 @@ from time import monotonic
 from typing import Any
 
 import numpy as np
-import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
@@ -30,6 +29,7 @@ from vla_ros2.vlm import (
 )
 from vla_ros2_ros.converters import ros_image_to_numpy
 from vla_ros2_ros.qos import image_qos, instruction_qos, status_qos
+from vla_ros2_ros.spin import spin_node
 
 
 class SuccessDetectorNode(Node):
@@ -193,14 +193,7 @@ class SuccessDetectorNode(Node):
 
 
 def main(args: list[str] | None = None) -> None:
-    rclpy.init(args=args)
-    node = SuccessDetectorNode()
-    try:
-        rclpy.spin(node)
-    finally:
-        node.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    spin_node(SuccessDetectorNode, args)
 
 
 if __name__ == "__main__":
