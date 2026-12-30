@@ -2,6 +2,13 @@
 
 ROS2-native on-robot runtime for Vision-Language-Action (VLA) models.
 
+![A simulated robot arm opens drawers, uses a stove, shelves a book and packs groceries from text instructions](docs/assets/libero_montage.webp)
+
+<sub>SmolVLA running through the `vla_ros2` adapter and chunk buffer in the
+[LIBERO](https://libero-project.github.io/) simulator, with one checkpoint for every task.
+Selected successful runs, sped up; inference latency is emulated and ROS 2 is not in this loop.
+Made with [`scripts/record_libero_montage.py`](scripts/record_libero_montage.py).</sub>
+
 [![CI](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml/badge.svg)](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)

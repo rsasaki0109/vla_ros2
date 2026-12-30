@@ -10,6 +10,8 @@ to `vla_ros2`.
 
 ### Added
 
+- README montage of SmolVLA in the LIBERO simulator (`scripts/record_libero_montage.py`), and
+  `scripts/eval_libero.py`: LIBERO success rate for chunk execution modes and backends.
 - `vla_cpp` adapter: SmolVLA through a local vla.cpp `vla-server`, without PyTorch
   (`pip install "vla_ros2[vla-cpp]"`).
 - `vla_servo_bridge_node`: example bridge from `eef_delta` actions to MoveIt Servo, with velocity
