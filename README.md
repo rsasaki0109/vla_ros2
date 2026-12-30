@@ -182,7 +182,7 @@ pip install -e .                 # core runtime + minimal CLI
 pip install -e ".[openvla]"      # + OpenVLA dependencies
 pip install -e ".[smolvla]"      # + SmolVLA (LeRobot) dependencies
 pip install -e ".[vla-cpp]"      # + client for a local vla.cpp server (no PyTorch)
-pip install -e ".[evo1-openvino]" # + Evo-1 image encoder on OpenVINO, for vla.cpp
+pip install -e ".[vla-cpp-openvino]" # + its image encoder on OpenVINO
 pip install -e ".[playground]"   # + Gradio browser playground
 pip install -e ".[vlm]"          # + SmolVLM2 success detector
 pip install -e ".[dev]"          # + test/lint tooling
@@ -293,6 +293,32 @@ The simulator advances one 50 ms step per action, so `control_hz` sets how slowl
 example uses 3 Hz, about 1/7 of real time, to match a 3.5 s inference on three CPU cores. On a
 4-core machine keep the server and the simulator on separate cores (`taskset`, `VLA_N_THREADS=3`).
 
+#### Encode the images on OpenVINO
+
+Most of an inference goes into encoding the images. With `vision_gguf` the `vla_cpp` adapter does that
+on [OpenVINO](https://github.com/openvinotoolkit/openvino) and sends `vla-server` the features:
+
+| Three CPU cores with AMX, through ROS 2 | vla.cpp alone | images on OpenVINO |
+|---|---|---|
+| SmolVLA, one inference | 3.6 s | **1.6 s** |
+| Evo-1, one inference | 17 s | **7 s** |
+| SmolVLA, `libero_object` | 10/20 | 11/20 |
+| Evo-1, `libero_object` | 8/10 | 7/10 |
+
+```bash
+pip install -e ".[vla-cpp-openvino]"
+# Set vision_gguf in the file to the GGUF that vla-server serves, then add it to the node's command:
+#   SmolVLA  --params-file ros2/vla_ros2/config/libero_openvino.example.yaml
+#   Evo-1    --params-file ros2/vla_ros2/config/libero_evo1_openvino.example.yaml
+```
+
+For the same input and noise, actions change by under 1% of their standard deviation; the successes are
+one run per scene, too few to tell the columns apart. SmolVLA then ran at 5 Hz, 1/4 of real time. There
+the limit is rendering the simulator on one core; the inference itself allows about 14 Hz. The gain is smaller
+on a CPU without AMX or similar matrix instructions. The encoder runs inside the node, so do not pin the
+node to a single core. Notes: [SmolVLA](notes/2026-12-30_smolvla_openvino.md),
+[Evo-1](notes/2026-12-30_evo1_openvino.md).
+
 #### Swap the model
 
 ![SmolVLA and Evo-1 put the same groceries into a basket, side by side](docs/assets/libero_swap.webp)
@@ -314,21 +340,6 @@ Evo-1 completed 8 of 10 `libero_object` tasks this way and SmolVLA 4 of 10 (one 
 rank them; [note](notes/2026-12-30_evo1_over_ros2.md)). One Evo-1 inference takes about 17 s on three CPU cores, so the
 example runs at 0.6 Hz, about 1/33 of real time. With `--binary-gripper` the simulator side reads
 Evo-1's gripper value (1 open, 0 closed).
-
-**Faster Evo-1.** Most of those 17 s go into encoding the images. With `vision_gguf` the adapter does
-that on [OpenVINO](https://github.com/openvinotoolkit/openvino) and sends `vla-server` the features:
-about 7 s per inference on the same machine, so 1.4 Hz. The CPU there has AMX matrix instructions; the
-gain is smaller without them. Actions change by under 1% of their standard deviation.
-
-```bash
-pip install -e ".[evo1-openvino]"
-# Set vision_gguf in libero_evo1_openvino.example.yaml to the GGUF file, then add to the command above:
-#   --params-file ros2/vla_ros2/config/libero_evo1_openvino.example.yaml
-```
-
-This completed 7 of 10 tasks, against 8 before (one run each). Do not pin the node to a single core: the
-encoder runs inside it. Quantized weights and fewer solver steps did not pay off
-([note](notes/2026-12-30_evo1_openvino.md)).
 
 ### Async chunk execution
 

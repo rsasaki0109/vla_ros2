@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import numpy as np
 from numpy.typing import NDArray
 
-from vla_ros2.adapters.evo1_vision import Evo1Vision
+from vla_ros2.adapters.vla_cpp_vision import ImageEncoder
 from vla_ros2.core.errors import AdapterError, ConfigurationError, MissingDependencyError
 from vla_ros2.core.model import VLAAdapter
 from vla_ros2.core.types import (
@@ -218,7 +218,7 @@ class VlaCppAdapter(VLAAdapter):
         state_key: str = "state",
         tokenizer: str | None = None,
         timeout_sec: float = 10.0,
-        # Evo-1 only: encode the images here on OpenVINO, from the GGUF that vla-server serves.
+        # Encode the images here on OpenVINO, with the GGUF that vla-server serves.
         vision_gguf: str | None = None,
         vision_threads: int | None = None,
         action_space: ActionSpace = "custom",
@@ -249,9 +249,6 @@ class VlaCppAdapter(VLAAdapter):
         if timeout_sec <= 0:
             msg = "timeout_sec must be positive"
             raise ConfigurationError(msg)
-        if vision_gguf is not None and model != "evo1":
-            msg = "vision_gguf is only supported with model='evo1'"
-            raise ConfigurationError(msg)
         if vision_threads is not None and (vision_gguf is None or vision_threads < 1):
             msg = "vision_threads needs vision_gguf and must be at least 1"
             raise ConfigurationError(msg)
@@ -266,7 +263,9 @@ class VlaCppAdapter(VLAAdapter):
         # tokenizers 1.0 moved encode() to the object returned by compile().
         self._tokenizer = loaded.compile() if hasattr(loaded, "compile") else loaded
 
-        self._vision = Evo1Vision(vision_gguf, threads=vision_threads) if vision_gguf else None
+        self._vision = (
+            ImageEncoder(vision_gguf, model, threads=vision_threads) if vision_gguf else None
+        )
 
         self._model = model
         self._profile = profile
@@ -356,13 +355,7 @@ class VlaCppAdapter(VLAAdapter):
         views = len(images)
         if self._model == "evo1":
             # Always three views; the unused ones are black and masked.
-            if self._vision is not None:
-                features = [self._vision.encode(pixels) for pixels in images]
-                features += [self._vision.blank] * (EVO1_VIEWS - views)
-                request.precomputed_img_emb.extend(np.concatenate(features).reshape(-1).tolist())
-                request.precomputed_img_emb_n_views = EVO1_VIEWS
-                images = []
-            else:
+            if self._vision is None:
                 blank = np.zeros((size, size, 3), dtype=np.float32)
                 images += [blank] * (EVO1_VIEWS - views)
             self._add_evo1_prompt(request, observation.instruction, views)
@@ -371,10 +364,17 @@ class VlaCppAdapter(VLAAdapter):
             if not prompt.endswith("\n"):
                 prompt += "\n"
             request.lang_tokens.extend(self._tokens(prompt)[:MAX_PROMPT_TOKENS])
-        for pixels in images:
-            request.images.add(
-                encoding=_ENCODING_F32_RGB_01, height=size, width=size, data=pixels.tobytes()
-            )
+        if self._vision is not None:
+            features = [self._vision.encode(pixels) for pixels in images]
+            if self._model == "evo1":
+                features += [self._vision.blank] * (EVO1_VIEWS - views)
+            request.precomputed_img_emb.extend(np.concatenate(features).reshape(-1).tolist())
+            request.precomputed_img_emb_n_views = len(features)
+        else:
+            for pixels in images:
+                request.images.add(
+                    encoding=_ENCODING_F32_RGB_01, height=size, width=size, data=pixels.tobytes()
+                )
         request.state.extend(self._state(observation).tolist())
         self._request_id += 1
         request.request_id = self._request_id

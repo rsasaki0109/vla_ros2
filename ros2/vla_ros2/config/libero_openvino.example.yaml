@@ -1,0 +1,14 @@
+# SmolVLA with its image encoder on OpenVINO. Load it after libero.example.yaml, and set
+# vision_gguf to the GGUF file that vla-server serves.
+#
+#   pip install "vla_ros2[vla-cpp-openvino]"
+vla_runtime_node:
+  ros__parameters:
+    # vision_threads: as many as vla-server uses; the two take turns.
+    model_kwargs_json: >-
+      {"action_dim": 7, "state_dim": 8, "state_key": "joint_position",
+      "image_keys": ["primary", "wrist"], "timeout_sec": 60.0,
+      "vision_gguf": "/path/to/smolvla-libero.gguf", "vision_threads": 3}
+    # About 1.6 s per inference on three CPU cores with AMX, or 8 steps. Rendering on the fourth
+    # core allows about 6 steps per second.
+    control_hz: 5.0
