@@ -7,7 +7,8 @@ ROS2-native on-robot runtime for Vision-Language-Action (VLA) models.
 <sub>`vla_runtime_node` driving the [LIBERO](https://libero-project.github.io/) simulator over ROS 2
 topics, with one SmolVLA checkpoint for every task. Selected successful runs, sped up; the simulator
 runs slower than real time to match CPU inference.
-[Try it without a robot](#libero-simulator-as-the-robot-no-hardware-needed).</sub>
+[Try it without a robot](#libero-simulator-as-the-robot-no-hardware-needed), or
+[swap the model](#swap-the-model).</sub>
 
 [![CI](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml/badge.svg)](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
@@ -291,6 +292,13 @@ The simulator advances one 50 ms step per action, so `control_hz` sets how slowl
 example uses 3 Hz, about 1/7 of real time, to match a 3.5 s inference on three CPU cores. On a
 4-core machine keep the server and the simulator on separate cores (`taskset`, `VLA_N_THREADS=3`).
 
+#### Swap the model
+
+![SmolVLA and Evo-1 put the same groceries into a basket, side by side](docs/assets/libero_swap.webp)
+
+<sub>Tasks that both models completed. Both sides show the same simulated time; waiting for inference
+is not shown.</sub>
+
 To swap SmolVLA for Evo-1, change three things; topics, state and safety limits stay the same:
 
 ```bash
@@ -301,8 +309,8 @@ ros2 run vla_ros2 vla_runtime_node --ros-args \
 MUJOCO_GL=egl python scripts/libero_ros2_bridge.py --suite libero_object --task 0 --binary-gripper
 ```
 
-Evo-1 completed 8 of 10 `libero_object` tasks this way (one run each,
-[note](notes/2026-12-30_evo1_over_ros2.md)). One inference takes about 17 s on three CPU cores, so the
+Evo-1 completed 8 of 10 `libero_object` tasks this way and SmolVLA 4 of 10 (one run each, too few to
+rank them; [note](notes/2026-12-30_evo1_over_ros2.md)). One Evo-1 inference takes about 17 s on three CPU cores, so the
 example runs at 0.6 Hz, about 1/33 of real time. With `--binary-gripper` the simulator side reads
 Evo-1's gripper value (1 open, 0 closed).
 
