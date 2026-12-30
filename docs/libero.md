@@ -99,7 +99,8 @@ Rendering less often is for high rates only. The node stops acting on images old
 <sub>Tasks that both models completed. Both sides show the same simulated time; waiting for inference
 is not shown.</sub>
 
-To swap SmolVLA for Evo-1, change three things; topics, state and safety limits stay the same. Write
+`MODEL=evo1 ./scripts/run_libero_demo.sh` does this for you, with the images on OpenVINO. By hand: to
+swap SmolVLA for Evo-1, change three things; topics, state and safety limits stay the same. Write
 `vla-server` with its path, as above; `-hf` downloads the model (1.6 GB) on the first
 start and needs the virtual environment, for its `hf` command:
 
@@ -113,5 +114,6 @@ MUJOCO_GL=egl python scripts/libero_ros2_bridge.py --suite libero_object --task 
 
 Evo-1 completed 8 of 10 `libero_object` tasks this way and SmolVLA 4 of 10 (one run each, too few to
 rank them; [note](../notes/2026-12-30_evo1_over_ros2.md)). One Evo-1 inference takes about 17 s on three CPU cores, so the
-example runs at 0.6 Hz, about 1/33 of real time. With `--binary-gripper` the simulator side reads
+example runs at 0.6 Hz, about 1/33 of real time. The released `vla-server` on
+three cores without AMX took about 33 s, or 12–18 s with the images on OpenVINO. With `--binary-gripper` the simulator side reads
 Evo-1's gripper value (1 open, 0 closed).

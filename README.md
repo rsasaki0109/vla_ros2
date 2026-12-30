@@ -67,13 +67,15 @@ and stops everything. It does not succeed every time.
 
 ```bash
 ./scripts/run_libero_demo.sh --suite libero_object --task 4   # another task
+MODEL=evo1 ./scripts/run_libero_demo.sh                       # Evo-1 instead of SmolVLA; slower
 OPENVINO=1 ./scripts/run_libero_demo.sh                       # faster inference
 CONTROL_HZ=3 ./scripts/run_libero_demo.sh                     # more simulator steps per second
 ```
 
-If inference is too slow for `CONTROL_HZ`, the plan runs out and tasks fail; the default 1.5 suits a CPU
-without AMX. Next: [each step by hand](docs/libero.md#start-it-by-hand),
-[more speed](docs/libero.md#encode-the-images-on-openvino) or [Evo-1](docs/libero.md#swap-the-model).
+If inference is too slow for `CONTROL_HZ`, the plan runs out and tasks fail; the defaults (1.5, and 0.6 for
+Evo-1) suit a CPU without AMX. Next: [each step by hand](docs/libero.md#start-it-by-hand),
+[more speed](docs/libero.md#encode-the-images-on-openvino) or
+[what a model swap changes](docs/libero.md#swap-the-model).
 
 ## Run it on your robot
 
