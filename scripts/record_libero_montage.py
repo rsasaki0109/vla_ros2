@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
 """Make the montage at the top of the README: SmolVLA doing LIBERO tasks in simulation.
 
-    pip install "vla_ros2[smolvla]" "lerobot[libero]"
-    MUJOCO_GL=egl python scripts/record_libero_montage.py --pretrained <LIBERO checkpoint> \\
-        --states states --output docs/assets/libero_montage.webp
+    MUJOCO_GL=egl python scripts/record_libero_montage.py --states states \\
+        --output docs/assets/libero_montage.webp
 
-The policy runs closed loop as in ``eval_libero.py --modes rtc``. Simulator states are stored
-under ``--states`` (existing files are reused) and rendered afterwards from other cameras than
-the ones the policy sees. Only successful runs are shown.
+The runs come from ``libero_ros2_bridge.py --states states``, one for each entry of ``SHOTS`` and
+``GRID``. They are rendered from other cameras than the ones the policy sees. Only successful runs
+are accepted.
 """
 
 from __future__ import annotations
@@ -62,42 +61,6 @@ GRID = (
     Shot("libero_10", 1, "", (0.0, 0.0, 0.6), 165, -32, 0.85),
     Shot("libero_goal", 7, "", (-0.05, 0.0, 1.05), 165, -32, 0.85),
 )
-
-
-def record(shots: list[Shot], directory: Path, pretrained: str, threads: int) -> None:
-    from eval_libero import Backend, Task, run_episode
-
-    class RecordedTask(Task):
-        def _state(self) -> Any:
-            return self.env._env.env.sim.get_state().flatten().copy()
-
-        def reset(self, episode: int) -> None:
-            super().reset(episode)
-            self.states = [self._state()]
-
-        def step(self, action: Any, *, render: bool) -> bool:
-            success = super().step(action, render=render)
-            self.states.append(self._state())
-            return success
-
-    args = argparse.Namespace(
-        backend="smolvla", pretrained=pretrained, device="cpu", threads=threads,
-        seed=0, replan=20, delay=10, overlap=5,
-    )  # fmt: skip
-    backend = Backend(args)
-    directory.mkdir(parents=True, exist_ok=True)
-    for shot in shots:
-        task = RecordedTask(shot.suite, shot.task)
-        result = run_episode(backend, task, 0, "rtc", args)
-        print(shot.name, result, flush=True)
-        np.savez_compressed(
-            directory / f"{shot.name}.npz",
-            states=np.array(task.states),
-            xml=task.env._env.env.sim.model.get_xml(),
-            instruction=task.instruction,
-            success=result["success"],
-        )
-        task.env.close()
 
 
 class Scene:
@@ -263,8 +226,6 @@ def render(directory: Path, style: Style) -> list[Image.Image]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--pretrained", help="LIBERO SmolVLA checkpoint, to record missing runs")
-    parser.add_argument("--threads", type=int, default=0)
     parser.add_argument("--states", type=Path, required=True)
     parser.add_argument("--fonts", type=Path, help="directory with the Inter .otf files")
     parser.add_argument("--quality", type=int, default=62)
@@ -274,9 +235,7 @@ def main() -> None:
 
     missing = [s for s in (*SHOTS, *GRID) if not (args.states / f"{s.name}.npz").exists()]
     if missing:
-        if not args.pretrained:
-            parser.error(f"--pretrained is needed to record {[s.name for s in missing]}")
-        record(missing, args.states, args.pretrained, args.threads)
+        parser.error(f"no recorded run of {[s.name for s in missing]} in {args.states}")
 
     frames = render(args.states, Style(args.fonts))
     frames[0].save(

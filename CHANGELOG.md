@@ -10,6 +10,8 @@ to `vla_ros2`.
 
 ### Added
 
+- `extra_image_topics_json`: further cameras for `vla_runtime_node`, by image name.
+- `scripts/libero_ros2_bridge.py`: the LIBERO simulator as a robot on ROS 2 topics.
 - README montage of SmolVLA in the LIBERO simulator (`scripts/record_libero_montage.py`), and
   `scripts/eval_libero.py`: LIBERO success rate for chunk execution modes and backends.
 - `vla_cpp` adapter: SmolVLA through a local vla.cpp `vla-server`, without PyTorch
@@ -24,6 +26,8 @@ to `vla_ros2`.
 
 ### Changed
 
+- `async_chunks` no longer skips the start of a plan for time in which no action was executed
+  (the first inference, or after the buffer ran dry). The robot used to begin in mid-plan.
 - `vla_controller_bridge_node` sends a zero `Twist` when no action arrives for
   `cmd_vel_timeout_sec` (default 1.0); the last velocity used to stay in force.
 - Renamed package `vla_zoo` -> `vla_ros2` (ROS2 module `vla_ros2_ros`,
