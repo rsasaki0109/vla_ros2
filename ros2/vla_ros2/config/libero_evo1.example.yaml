@@ -1,0 +1,15 @@
+# Evo-1 instead of SmolVLA in the LIBERO demo. Load it after libero.example.yaml:
+#
+#   ros2 run vla_ros2 vla_runtime_node --ros-args --params-file libero.example.yaml \
+#     --params-file libero_evo1.example.yaml
+#
+# Start vla-server with vrfai/evo1-libero-gguf and the simulator with --binary-gripper.
+vla_runtime_node:
+  ros__parameters:
+    model_kwargs_json: >-
+      {"model": "evo1", "action_dim": 7, "state_dim": 8, "state_key": "joint_position",
+      "image_keys": ["primary", "wrist"], "timeout_sec": 60.0}
+    # About 17 s per inference on three CPU cores, again about 10 steps.
+    control_hz: 0.6
+    # Images arrive once per simulator step, here every 1.7 s.
+    stale_image_timeout_sec: 5.0

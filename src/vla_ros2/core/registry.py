@@ -55,9 +55,7 @@ _BUILTINS: dict[str, AdapterInfo] = {
             "local_runtime": "supported",
             "dependency_profile": "base install",
             "license_caveat": "none",
-            "verification": (
-                "Exercised by unit tests, CLI predict, and ROS2 dry-run launch."
-            ),
+            "verification": ("Exercised by unit tests, CLI predict, and ROS2 dry-run launch."),
         },
     ),
     "random": AdapterInfo(
@@ -219,13 +217,13 @@ _BUILTINS: dict[str, AdapterInfo] = {
         name="vla-cpp",
         target="vla_ros2.adapters.vla_cpp:VlaCppAdapter",
         experimental=True,
-        description="SmolVLA GGUF served by a vla.cpp vla-server on this machine.",
+        description="SmolVLA or Evo-1 GGUF served by a vla.cpp vla-server on this machine.",
         install_hint='pip install "vla_ros2[vla-cpp]"',
         metadata={
             "upstream_project": "vla.cpp (VinRobotics)",
             "default_checkpoint": "chosen when starting vla-server",
             "family": "LeRobot policy",
-            "compare_role": "SmolVLA without PyTorch on the robot",
+            "compare_role": "SmolVLA or Evo-1 without PyTorch on the robot",
             "input_requirements": (
                 "one image per image_keys entry",
                 "natural language instruction",
@@ -374,10 +372,7 @@ def load_model(
     merged_config.update(kwargs)
 
     if runtime != "local":
-        msg = (
-            f"Unsupported runtime {runtime!r}; vla_ros2 supports on-robot 'local' "
-            "inference only"
-        )
+        msg = f"Unsupported runtime {runtime!r}; vla_ros2 supports on-robot 'local' inference only"
         raise ConfigurationError(msg)
 
     info = get_adapter_info(name)

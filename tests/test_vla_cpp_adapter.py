@@ -224,3 +224,53 @@ def test_resize_matches_half_pixel_bilinear() -> None:
     image = np.repeat(np.tile(row, (2, 1))[..., None], 3, axis=2)
     # torch.nn.functional.interpolate(..., mode="bilinear", align_corners=False)
     np.testing.assert_allclose(resize_with_pad(image, 4)[0, :, 0], [0.0, 0.25, 0.75, 1.0])
+
+
+@pytest.fixture
+def evo1_tokenizer_file(tmp_path: Path) -> str:
+    vocab = {"[UNK]": 0, "stack": 1, "cube": 2}
+    tokenizer = tokenizers.Tokenizer(tokenizers.models.WordLevel(vocab, unk_token="[UNK]"))
+    tokenizer.pre_tokenizer = tokenizers.pre_tokenizers.WhitespaceSplit()
+    tokenizer.add_special_tokens(["<img>", "</img>", "<IMG_CONTEXT>"])
+    path = tmp_path / "evo1_tokenizer.json"
+    tokenizer.save(str(path))
+    return str(path)
+
+
+def test_evo1_request(server: Any, evo1_tokenizer_file: str) -> None:
+    address, received = server(lambda _, response: _fill(response, width=24))
+    model = _load(address, evo1_tokenizer_file, model="evo1", image_keys=["top", "wrist"])
+    red = np.zeros((8, 16, 3), np.uint8)
+    red[..., 0] = 255
+    images = {"top": red, "wrist": np.ones((8, 8, 3), np.float32)}
+
+    chunk = model.predict(observation=_observation(images=images))
+
+    assert chunk.to_numpy().shape == (4, 6)
+    request = received[0]
+    assert list(request.state) == [1, 2, 3, 4, 5, 6] + [0] * 18
+    top, wrist, unused = (
+        np.frombuffer(i.data, np.float32).reshape(448, 448, 3) for i in request.images
+    )
+    assert (top == [0, 0, 1]).all()  # no padding; red and blue swapped
+    assert wrist.min() == 1.0
+    assert not unused.any()
+    tokens, mask = np.array(request.lang_tokens), np.array(request.attention_mask)
+    assert tokens[-2:].tolist() == [1, 2]
+    assert mask.shape == (1024,)
+    assert mask[: len(tokens)][tokens == 5].tolist() == [1] * 512 + [0] * 256
+    assert mask[: len(tokens)][tokens != 5].all()
+    assert not mask[len(tokens) :].any()
+
+
+def test_evo1_needs_its_own_tokenizer(tokenizer_file: str) -> None:
+    model = _load("tcp://127.0.0.1:1", tokenizer_file, model="evo1")
+    with pytest.raises(AdapterError, match="InternVL3"):
+        model.predict(observation=_observation())
+
+
+def test_unknown_model_and_too_many_images(tokenizer_file: str) -> None:
+    with pytest.raises(ConfigurationError, match="model must be one of"):
+        _load("tcp://127.0.0.1:1", tokenizer_file, model="pi0")
+    with pytest.raises(ConfigurationError, match="at most 3 images"):
+        _load("tcp://127.0.0.1:1", tokenizer_file, model="evo1", image_keys=list("abcd"))
