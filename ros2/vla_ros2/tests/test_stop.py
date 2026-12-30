@@ -1,4 +1,7 @@
-"""Ctrl+C (SIGINT) and SIGTERM stop a node with exit code 0 and no traceback."""
+"""Ctrl+C (SIGINT) and SIGTERM stop a node with exit code 0 and no traceback.
+
+With ``ros2 launch`` a Ctrl+C arrives twice: from the terminal and from the launch process.
+"""
 
 from __future__ import annotations
 
@@ -27,13 +30,19 @@ _NODES = {
 }
 
 
-@pytest.mark.parametrize("stop", [signal.SIGINT, signal.SIGTERM], ids=["sigint", "sigterm"])
+@pytest.mark.parametrize(
+    ("stop", "count"),
+    [(signal.SIGINT, 1), (signal.SIGINT, 2), (signal.SIGTERM, 1)],
+    ids=["sigint", "sigint_twice", "sigterm"],
+)
 @pytest.mark.parametrize("executable", _NODES)
-def test_node_stops_cleanly(executable: str, stop: signal.Signals, tmp_path: Path) -> None:
+def test_node_stops_cleanly(
+    executable: str, stop: signal.Signals, count: int, tmp_path: Path
+) -> None:
     program = Path(get_package_prefix("vla_ros2")) / "lib" / "vla_ros2" / executable
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(_REPO_SRC), env.get("PYTHONPATH"))))
-    name = f"stop_test_{executable}_{stop.name.lower()}"
+    name = f"stop_test_{executable}_{stop.name.lower()}_{count}"
     log = tmp_path / "node.log"
 
     context = rclpy.Context()
@@ -55,6 +64,9 @@ def test_node_stops_cleanly(executable: str, stop: signal.Signals, tmp_path: Pat
                 time.sleep(0.05)
             time.sleep(0.5)
             process.send_signal(stop)
+            for _ in range(count - 1):
+                time.sleep(0.005)
+                process.send_signal(stop)
             code = process.wait(timeout=15.0)
         finally:
             process.kill()

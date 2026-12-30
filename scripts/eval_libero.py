@@ -187,6 +187,32 @@ def run_episode(
     }
 
 
+def finished_jobs(
+    path: Path, keys: tuple[str, ...], backend: str, pretrained: str | None, allow_unnamed: bool
+) -> set[tuple[Any, ...]]:
+    """The jobs that ``path`` already holds. Rows of another SmolVLA checkpoint are an error."""
+
+    done = set()
+    if not path.exists():
+        return done
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        row = json.loads(line)
+        if backend == row["backend"] == "smolvla":
+            recorded = row.get("pretrained")
+            if recorded is None and not allow_unnamed:
+                raise ValueError(
+                    f"{path}:{number} does not say which checkpoint it used. Choose another "
+                    "--output, or pass --allow-unnamed-checkpoint if it was the same one."
+                )
+            if recorded is not None and recorded != pretrained:
+                raise ValueError(
+                    f"{path}:{number} used the checkpoint {recorded!r}, not {pretrained!r}. "
+                    "Choose another --output."
+                )
+        done.add(tuple(row[key] for key in keys))
+    return done
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--backend", choices=("smolvla", "vla_cpp"), required=True)
@@ -203,6 +229,11 @@ def main() -> None:
     parser.add_argument("--overlap", type=int, default=5)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--output", type=Path, required=True, help="JSONL; continued if it exists")
+    parser.add_argument(
+        "--allow-unnamed-checkpoint",
+        action="store_true",
+        help="continue an --output whose smolvla rows do not name their checkpoint",
+    )
     args = parser.parse_args()
     if args.backend == "smolvla" and not args.pretrained:
         parser.error("--pretrained is required for smolvla")
@@ -211,10 +242,14 @@ def main() -> None:
 
     settings = {"replan": args.replan, "delay": args.delay, "overlap": args.overlap}
     keys = ("backend", "mode", "suite", "task", "episode", "seed", *settings)
-    done = set()
-    if args.output.exists():
-        for line in args.output.read_text(encoding="utf-8").splitlines():
-            done.add(tuple(json.loads(line)[key] for key in keys))
+    try:
+        done = finished_jobs(
+            args.output, keys, args.backend, args.pretrained, args.allow_unnamed_checkpoint
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+    # vla-server does not say which model it serves, so vla_cpp rows cannot name theirs.
+    checkpoint = {"pretrained": args.pretrained} if args.backend == "smolvla" else {}
 
     backend = Backend(args)
     results: dict[str, list[bool]] = defaultdict(list)
@@ -223,6 +258,7 @@ def main() -> None:
             jobs = [
                 {
                     "backend": args.backend,
+                    **checkpoint,
                     "mode": mode,
                     "suite": suite,
                     "task": task_id,
