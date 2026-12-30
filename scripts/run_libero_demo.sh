@@ -2,15 +2,19 @@
 # Run a VLA model in the LIBERO simulator through ROS 2, without a robot or a GPU.
 #
 # Usage:
-#   ./scripts/run_libero_demo.sh                              # open a drawer (libero_goal, task 0)
+#   ./scripts/run_libero_demo.sh                              # libero_goal, task 2
 #   ./scripts/run_libero_demo.sh --suite libero_object --task 4
+#   MODEL=evo1 ./scripts/run_libero_demo.sh                   # another model, libero_object task 0
 #
-# Options are those of scripts/libero_ros2_bridge.py. The first run installs into .venv and
-# downloads the model and vla-server into models/ (several GB); later runs start directly.
+# Options are those of scripts/libero_ros2_bridge.py and replace the default task. The first run
+# installs into .venv and downloads the model and vla-server into models/ (several GB); later runs
+# start directly.
 #
 # Environment:
-#   CONTROL_HZ=1.5   simulator steps per second; raise it if inference is fast enough
-#   OPENVINO=1       encode the images on OpenVINO (faster)
+#   MODEL=smolvla    or evo1, which is several times slower
+#   CONTROL_HZ       simulator steps per second (smolvla: 1.5, evo1: 0.6); raise it if inference is
+#                    fast enough
+#   OPENVINO=1       encode the images on OpenVINO, which is faster (default for evo1; 0 turns it off)
 #   VLA_SERVER=PATH  use this vla-server instead of the released one
 #   VLA_ROS2_VENV    virtual environment (default: .venv)
 #
@@ -20,9 +24,7 @@ set -eo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV_DIR="${VLA_ROS2_VENV:-${ROOT}/.venv}"
-CONTROL_HZ="${CONTROL_HZ:-1.5}"
 MODELS="${ROOT}/models"
-GGUF="${MODELS}/smolvla-libero.gguf"
 CONFIG="${ROOT}/ros2/vla_ros2/config"
 LOGS="${ROOT}/log/libero_demo"
 ROS_SETUP="/opt/ros/jazzy/setup.bash"
@@ -47,6 +49,33 @@ case " $* " in
     exit 0
     ;;
 esac
+
+# --- What differs between the models ---
+MODEL="${MODEL:-smolvla}"
+parameters=(--params-file "${CONFIG}/libero.example.yaml")
+simulator_args=()
+default_task=()
+case "${MODEL}" in
+  smolvla)
+    MODEL_SIZE="1.1 GB"
+    default_task=(--suite libero_goal --task 2)
+    CONTROL_HZ="${CONTROL_HZ:-1.5}"
+    OPENVINO="${OPENVINO:-0}"
+    OPENVINO_CONFIG="${CONFIG}/libero_openvino.example.yaml"
+    ;;
+  evo1)
+    MODEL_SIZE="1.6 GB"
+    CONTROL_HZ="${CONTROL_HZ:-0.6}"
+    OPENVINO="${OPENVINO:-1}"
+    OPENVINO_CONFIG="${CONFIG}/libero_evo1_openvino.example.yaml"
+    parameters+=(--params-file "${CONFIG}/libero_evo1.example.yaml")
+    default_task=(--suite libero_object --task 0)
+    simulator_args=(--binary-gripper)
+    ;;
+  *) die "MODEL must be smolvla or evo1, not ${MODEL}" ;;
+esac
+(($# > 0)) || set -- "${default_task[@]}"
+GGUF="${MODELS}/${MODEL}-libero.gguf"
 
 # --- What needs sudo is only checked ---
 [[ -f "${ROS_SETUP}" ]] || die "ROS 2 Jazzy is missing; see ros2/WORKSPACE.md"
@@ -105,8 +134,8 @@ log "building the ROS 2 packages"
 source "${ROOT}/install/setup.bash"
 
 if [[ ! -f "${GGUF}" ]]; then
-  log "downloading the model (1.1 GB, once)"
-  hf download vrfai/smolvla-libero-gguf smolvla-libero.gguf --local-dir "${MODELS}"
+  log "downloading the model (${MODEL_SIZE}, once)"
+  hf download "vrfai/${MODEL}-libero-gguf" "${MODEL}-libero.gguf" --local-dir "${MODELS}"
 fi
 if [[ -z "${VLA_SERVER}" ]]; then
   VLA_SERVER="${MODELS}/${VLA_CPP}/vla-server"
@@ -131,11 +160,10 @@ if ((cores >= 4)) && ((cores == $(nproc --all))); then
   simulator_cpus=(taskset -c "$((cores - 1))")
 fi
 
-parameters=(--params-file "${CONFIG}/libero.example.yaml")
-if [[ "${OPENVINO:-0}" == 1 ]]; then
-  sed -e "s|/path/to/smolvla-libero.gguf|${GGUF}|" \
+if [[ "${OPENVINO}" == 1 ]]; then
+  sed -e "s|/path/to/${MODEL}-libero.gguf|${GGUF}|" \
     -e "s|\"vision_threads\": 3|\"vision_threads\": ${threads}|" \
-    "${CONFIG}/libero_openvino.example.yaml" >"${LOGS}/openvino.yaml"
+    "${OPENVINO_CONFIG}" >"${LOGS}/openvino.yaml"
   parameters+=(--params-file "${LOGS}/openvino.yaml")
 fi
 parameters+=(-p "control_hz:=${CONTROL_HZ}")
@@ -188,10 +216,10 @@ node=$!
 
 # Without a terminal, LIBERO does not ask for a dataset folder.
 MUJOCO_GL="${MUJOCO_GL:-egl}" "${simulator_cpus[@]}" \
-  python "${ROOT}/scripts/libero_ros2_bridge.py" "$@" \
+  python "${ROOT}/scripts/libero_ros2_bridge.py" "${simulator_args[@]}" "$@" \
   </dev/null >"${LOGS}/simulator.log" 2>&1 &
 simulator=$!
-log "running at ${CONTROL_HZ} steps per second; an episode takes a few minutes (Ctrl+C stops it)"
+log "running ${MODEL} at ${CONTROL_HZ} steps per second; an episode takes a few minutes (Ctrl+C stops it)"
 while kill -0 "${simulator}" 2>/dev/null; do
   check server "${server}"
   check node "${node}"
