@@ -4,13 +4,55 @@
 topics: two cameras, the robot state and the instruction go to `vla_runtime_node`, and its actions
 move the simulated arm. The model is SmolVLA or Evo-1 through `vla_cpp`.
 
-Install and start it as in the [README](../README.md#try-it-without-a-robot). Keep LeRobot at 0.5:
-version 0.7 no longer includes the LIBERO environment that the scripts use.
+`scripts/run_libero_demo.sh` installs and starts everything ([README](../README.md#try-it-without-a-robot)).
 
 The simulator advances one 50 ms step per action, so `control_hz` sets how slowly it runs: the
 example uses 3 Hz, about 1/7 of real time, to match a 3.5 s inference on three CPU cores with AMX and a
 `vla-server` built on that machine. The released one does not use AMX; it needs about 1.5 Hz. On a
 4-core machine keep the server and the simulator on separate cores (`taskset`, `VLA_N_THREADS=3`).
+
+## Start it by hand
+
+**1. Install** (several GB, because the simulator package brings PyTorch)
+
+```bash
+git clone https://github.com/rsasaki0109/vla_ros2.git && cd vla_ros2
+source /opt/ros/jazzy/setup.bash
+python3 -m venv --system-site-packages .venv && source .venv/bin/activate
+pip install -e ".[vla-cpp-openvino]" "lerobot[libero]>=0.5.1,<0.6.0"
+python -m colcon build --base-paths ros2 --packages-up-to vla_ros2
+hf download vrfai/smolvla-libero-gguf --local-dir models   # 1.1 GB
+
+# The model server, from a vla.cpp release
+sudo apt install libzmq5
+VLA_CPP=vla.cpp-v1.0.0-linux-x86_64-cpu
+curl -L https://github.com/VinRobotics/vla.cpp/releases/download/v1.0.0/$VLA_CPP.tar.gz | tar -xz -C models
+```
+
+**2. Run**, each in its own terminal. In the second and third, first run
+`source /opt/ros/jazzy/setup.bash && source .venv/bin/activate && source install/setup.bash`.
+
+```bash
+# Model server. Bind it to localhost: it has no authentication.
+VLA_N_THREADS=3 taskset -c 0-2 models/vla.cpp-v1.0.0-linux-x86_64-cpu/vla-server \
+  --bind tcp://127.0.0.1:5555 models/smolvla-libero.gguf
+
+# VLA node
+ros2 run vla_ros2 vla_runtime_node --ros-args \
+  --params-file ros2/vla_ros2/config/libero.example.yaml -p control_hz:=1.5
+
+# Simulated robot
+MUJOCO_GL=egl taskset -c 3 python scripts/libero_ros2_bridge.py --suite libero_goal --task 2
+```
+
+The last command prints whether the task succeeded; it does not every time. The server's
+`warmup predict failed` message is harmless. On its first start, LIBERO asks for a dataset folder;
+answer N. The `taskset` values are for a 4-core machine.
+
+The 3 Hz of the configuration file needs a CPU with AMX (`grep amx /proc/cpuinfo` prints something) and
+a `vla-server` [built on it](https://github.com/VinRobotics/vla.cpp).
+
+Keep LeRobot at 0.5: version 0.7 no longer includes the LIBERO environment that the scripts use.
 
 ## Encode the images on OpenVINO
 
@@ -58,7 +100,7 @@ Rendering less often is for high rates only. The node stops acting on images old
 is not shown.</sub>
 
 To swap SmolVLA for Evo-1, change three things; topics, state and safety limits stay the same. Write
-`vla-server` with its path, as in the README; `-hf` downloads the model (1.6 GB) on the first
+`vla-server` with its path, as above; `-hf` downloads the model (1.6 GB) on the first
 start and needs the virtual environment, for its `hf` command:
 
 ```bash
