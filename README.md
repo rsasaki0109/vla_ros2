@@ -304,6 +304,20 @@ from 1.4 to 0.4 action std; steps inside a chunk are 0.26. The cost is slower re
 observations: error against the demonstration rose from 0.40 to 0.47. Not tried on a robot. Details:
 [`notes/2026-12-28_real_time_chunking.md`](notes/2026-12-28_real_time_chunking.md).
 
+**Success rate in the LIBERO simulator** (one public SmolVLA checkpoint, 10-step emulated latency,
+ROS 2 not in the loop):
+
+| Successes | wait for inference | `async_chunks` | `async_chunks` + RTC |
+|---|---|---|---|
+| PyTorch, 80 scenes | 51 | 42 | 45 |
+| PyTorch, first 40 of them | 30 | 22 | 27 |
+| `vla_cpp`, the same 40 | 31 | 21 | 27 |
+
+The two backends agree. Switching chunks without waiting tends to cost successes, and RTC makes the
+motion smoother, but neither effect on success is established with this many scenes. Reproduce:
+[`scripts/eval_libero.py`](scripts/eval_libero.py). Details:
+[`notes/2026-12-30_libero_success_rate.md`](notes/2026-12-30_libero_success_rate.md).
+
 ### Safety
 
 - `dry_run` defaults to `true`; actions are not published until you opt in.
