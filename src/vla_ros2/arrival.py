@@ -69,7 +69,7 @@ class ArrivalJudge:
     """Turns detections into ``searching`` -> ``approaching`` -> ``arrived``.
 
     A robot arrives by coming near: something that is already near when the instruction comes does
-    not count. Often that is the previous goal, taken for the new one.
+    not count, because often that is the previous goal, taken for the new one.
     """
 
     def __init__(self, config: ArrivalConfig | None = None) -> None:
@@ -79,6 +79,8 @@ class ArrivalJudge:
     def reset(self) -> None:
         self.phase = "searching"
         self.consecutive = 0
+        self._far = 0  # checks in a row that saw it further away
+        self.seen = False  # in the latest check
 
     @property
     def arrived(self) -> bool:
@@ -87,11 +89,12 @@ class ArrivalJudge:
     def update(self, score: float, distance_m: float) -> bool:
         """Add one check; returns whether this one says that the object is near."""
 
-        seen = score >= self.config.min_score and distance_m >= self.config.min_m
-        near = seen and distance_m < self.config.near_m
+        self.seen = score >= self.config.min_score and (self.config.min_m <= distance_m < math.inf)
+        near = self.seen and distance_m < self.config.near_m
         if self.arrived:
             return near
-        if seen and not near:
+        self._far = self._far + 1 if self.seen and not near else 0
+        if self._far >= self.config.required_consecutive:
             self.phase = "approaching"
         self.consecutive = self.consecutive + 1 if near and self.phase == "approaching" else 0
         if self.consecutive >= self.config.required_consecutive:

@@ -41,6 +41,8 @@ def test_camera_must_be_configured() -> None:
 def test_arrives_after_consecutive_near_checks() -> None:
     judge = ArrivalJudge(ArrivalConfig(near_m=1.2, required_consecutive=2))
     assert not judge.update(0.3, 3.0)
+    assert judge.phase == "searching"
+    assert not judge.update(0.3, 2.8)
     assert judge.phase == "approaching"
     assert judge.update(0.3, 1.0)
     assert not judge.update(0.3, 1.4)  # one near check alone was a mistake
@@ -56,10 +58,13 @@ def test_near_from_the_start_is_not_an_arrival() -> None:
     judge = ArrivalJudge()
     for _ in range(5):
         judge.update(0.3, 1.0)
-    assert not judge.arrived
+    # One check that sees it further away can be a mistake.
     judge.update(0.5, 4.0)
     judge.update(0.5, 1.0)
     judge.update(0.5, 0.9)
+    assert not judge.arrived
+    for distance in (4.0, 3.8, 1.0, 0.9):
+        judge.update(0.5, distance)
     assert judge.arrived
 
 
@@ -67,6 +72,7 @@ def test_near_from_the_start_is_not_an_arrival() -> None:
 def test_unsure_cut_off_or_floating_boxes_are_not_near(score: float, distance: float) -> None:
     judge = ArrivalJudge()
     judge.update(0.5, 3.0)
+    judge.update(0.5, 2.8)
     for _ in range(3):
         assert not judge.update(score, distance)
     assert not judge.arrived

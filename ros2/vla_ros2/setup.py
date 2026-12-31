@@ -25,6 +25,7 @@ setup(
             "vla_action_replay_node = vla_ros2_ros.action_replay:main",
             "vla_arrival_node = vla_ros2_ros.arrival:main",
             "vla_bag_benchmark_node = vla_ros2_ros.bag_benchmark:main",
+            "vla_goal_search_node = vla_ros2_ros.goal_search:main",
             "vla_runtime_node = vla_ros2_ros.node:main",
             "vla_runtime_recorder = vla_ros2_ros.log_recorder:main",
             "vla_smoke_input_node = vla_ros2_ros.smoke_input:main",

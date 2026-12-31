@@ -10,13 +10,13 @@ ROS2-native on-robot runtime for Vision-Language-Action (VLA) models.
 topics, with one SmolVLA checkpoint for every task. Selected successful runs, sped up; the simulator
 runs slower than real time to match CPU inference.</sub>
 
-**Navigation** – one start, three destinations
+**Navigation** – one drive, three goals
 
-![A simulated wheeled robot drives through a house to a refrigerator, a blue chair and a wooden door, as instructed](docs/assets/house_navigation.webp)
+![A simulated wheeled robot drives through a kitchen to a refrigerator, turns to find a blue chair, and then a wooden door](docs/assets/house_navigation.webp)
 
 <sub>The same node driving a wheeled robot in Gazebo with OmniVLA-edge: one camera, no map, real-time
-inference on a CPU. Real runs from the same start, rendered again at twice the speed. A second model
-finds the goal in the same image and stops the robot there. [Try it](docs/navigation.md).</sub>
+inference on a CPU. A second model finds each goal in the image, so the robot looks around for it and stops
+there. A real run, rendered again at twice the speed. [Try it](docs/navigation.md).</sub>
 
 [![CI](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml/badge.svg)](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
@@ -93,7 +93,7 @@ Evo-1) suit a CPU without AMX. Next: [each step by hand](docs/libero.md#start-it
 **Navigation** needs `ros-jazzy-ros-gz-sim` and `ros-jazzy-ros-gz-bridge` from apt:
 
 ```bash
-./scripts/run_navigation_demo.sh "blue chair"                 # or "refrigerator", "wooden door"
+./scripts/run_navigation_demo.sh "refrigerator" "blue chair" "wooden door"
 ```
 
 Details: [navigation](docs/navigation.md).
@@ -139,7 +139,7 @@ Follow [BRINGUP.md](ros2/BRINGUP.md) for topic names, action limits and a phased
 | [Workspace](ros2/WORKSPACE.md), [bring-up](ros2/BRINGUP.md), [Gazebo](ros2/SIM.md) | build, real robot, simulation |
 | [vla.cpp](docs/vla_cpp.md) | SmolVLA and Evo-1 without PyTorch |
 | [LIBERO](docs/libero.md) | the simulator demo, OpenVINO, speed, swapping models |
-| [Navigation](docs/navigation.md) | OmniVLA-edge on a wheeled robot in a simulated house, telling when it has arrived |
+| [Navigation](docs/navigation.md) | OmniVLA-edge on a wheeled robot in a simulated house: finding goals, stopping there, one after another |
 | [Async chunks](docs/async_chunks.md) | moving during inference, Real-Time Chunking, success rates |
 | [Multi-step tasks](docs/multi_step_tasks.md) | success detectors, sequencer, goal planner |
 | [Evaluation](docs/evaluation.md) | recorded demos, rosbag latency, adapter comparison |

@@ -9,6 +9,8 @@ All notable changes to `vla_ros2` are documented here.
   `scripts/run_navigation_demo.sh` runs it in a simulated house (`docs/navigation.md`).
 - `vla_arrival_node` tells from the camera when a mobile robot has arrived at the object that its
   instruction names. The navigation demo stops with it and no longer needs the object's position.
+- `vla_goal_search_node` turns the robot until its goal comes into view and only then lets the policy
+  drive. With `vla_task_sequencer_node`, the navigation demo visits several goals in one drive.
 - `vla_cpp`: Evo-1 GGUFs (`model: evo1`), checked in the LIBERO simulator through ROS 2
   (`libero_evo1.example.yaml`, `libero_ros2_bridge.py --binary-gripper`).
 - `vla_cpp`: `vision_gguf` encodes the images on OpenVINO (`[vla-cpp-openvino]`,

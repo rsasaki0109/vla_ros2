@@ -2,12 +2,11 @@
 # Drive a simulated robot through a house by telling it where to go, without a robot or a GPU.
 #
 # Usage:
-#   ./scripts/run_navigation_demo.sh                  # "refrigerator"
-#   ./scripts/run_navigation_demo.sh "blue chair"     # same start, another goal
-#   ./scripts/run_navigation_demo.sh "wooden door"
-#   ./scripts/run_navigation_demo.sh "sofa"          # anything the robot can see from its start
+#   ./scripts/run_navigation_demo.sh                                # the three goals below
+#   ./scripts/run_navigation_demo.sh "blue chair"                   # one goal
+#   ./scripts/run_navigation_demo.sh "refrigerator" "blue chair" "wooden door"
 #
-# Options are those of scripts/navigate_house.py. The first run installs into .venv-navigation and
+# Options come after the goals; they are those of scripts/navigate_house.py. The first run installs into .venv-navigation and
 # downloads the models (1.6 GB, into the Hugging Face cache) and the house (0.2 GB, into models/); later
 # runs start directly.
 #
@@ -47,6 +46,13 @@ case " $* " in
     exit 0
     ;;
 esac
+
+goals=()
+while (($# > 0)) && [[ "$1" != --* ]]; do
+  goals+=("$1")
+  shift
+done
+((${#goals[@]} > 0)) || goals=("refrigerator" "blue chair" "wooden door")
 
 # --- What needs sudo is only checked ---
 [[ -f "${ROS_SETUP}" ]] || die "ROS 2 Jazzy is missing; see ros2/WORKSPACE.md"
@@ -169,9 +175,19 @@ start controller "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_controller_brid
   --ros-args --params-file "${CONFIG}"
 start arrival "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_arrival_node" \
   --ros-args --params-file "${CONFIG}"
+start search "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_goal_search_node" \
+  --ros-args --params-file "${CONFIG}"
+python - "${goals[@]}" >"${LOGS}/goals.yaml" <<'PY'
+import json
+import sys
 
-log "loading the models (the first time also downloading them, 1.6 GB); then the robot drives, about 20 s"
-python "${ROOT}/scripts/navigate_house.py" "$@" >"${LOGS}/navigator.log" 2>&1 &
+print(json.dumps({"vla_task_sequencer_node": {"ros__parameters": {"steps": sys.argv[1:]}}}))
+PY
+start sequencer "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_task_sequencer_node" \
+  --ros-args --params-file "${CONFIG}" --params-file "${LOGS}/goals.yaml"
+
+log "loading the models (the first time also downloading them, 1.6 GB); then the robot drives, 15 to 40 s for each goal"
+python "${ROOT}/scripts/navigate_house.py" "${goals[@]}" "$@" >"${LOGS}/navigator.log" 2>&1 &
 navigator=$!
 while kill -0 "${navigator}" 2>/dev/null; do
   check
@@ -182,9 +198,9 @@ wait "${navigator}" || {
   die "the run failed; see ${LOGS}/navigator.log"
 }
 
-result="$(grep '^{"instruction"' "${LOGS}/navigator.log" | tail -n 1)"
+result="$(grep '^{"goals"' "${LOGS}/navigator.log" | tail -n 1)"
 printf '%s\n' "${result}"
 case "${result}" in
-  *'"stopped": true'*) log "the robot saw that it had arrived, and stopped" ;;
-  *) log "the robot did not arrive; that happens, so try again or another goal" ;;
+  *"\"arrived\": ${#goals[@]},"*) log "the robot reached every goal and stopped" ;;
+  *) log "the robot did not reach every goal; that happens, so try again or other goals" ;;
 esac

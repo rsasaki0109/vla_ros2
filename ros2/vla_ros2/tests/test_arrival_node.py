@@ -32,7 +32,7 @@ class _FakeDetector:
         self.bottom = 0.5
 
     def detect(self, image: object, description: str) -> Detection:
-        self.bottom = 0.7 if description == "sofa" else min(self.bottom + 0.05, 0.7)
+        self.bottom = 0.7 if description == "sofa" else min(self.bottom + 0.02, 0.7)
         return Detection(0.4, (0.4, 0.1, 0.6, self.bottom))
 
 
@@ -70,7 +70,7 @@ def test_reports_the_arrival_once_per_instruction(ros) -> None:
         assert done()
 
     run("blue chair", lambda: bool(statuses) and statuses[-1].success)
-    assert statuses[0].answer_text == "approaching"
+    assert "approaching" in [status.answer_text for status in statuses]
     assert statuses[-1].answer_text == "arrived"
     assert statuses[-1].instruction == "blue chair"
     assert json.loads(statuses[-1].metadata_json)["distance_m"] < 1.2
