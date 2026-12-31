@@ -42,7 +42,11 @@ class Watcher(Node):
         )
         self.create_subscription(String, f"{PREFIX}/search_status", self._search_cb, status_qos(10))
         self.create_subscription(String, f"{PREFIX}/detour", self._detour_cb, status_qos(10))
+        self.create_subscription(
+            String, f"{PREFIX}/obstacle_stop", self._obstacle_cb, status_qos(10)
+        )
         self.status: VLAStatus | None = None
+        self.obstacles: list[dict[str, Any]] = []  # changes of vla_obstacle_stop_node
         self.detours: list[dict[str, Any]] = []  # changes of vla_detour_node
         self.path: list[tuple[float, float, float, float]] = []  # sim time, x, y, yaw
         self.plans: list[tuple[float, list[list[float]]]] = []  # sim time, waypoints
@@ -72,6 +76,11 @@ class Watcher(Node):
         state = json.loads(msg.data)
         if self.path and (not self.detours or state["state"] != self.detours[-1]["state"]):
             self.detours.append({"time": self.path[-1][0], **state})
+
+    def _obstacle_cb(self, msg: String) -> None:
+        state = json.loads(msg.data)
+        if self.path and (not self.obstacles or state["state"] != self.obstacles[-1]["state"]):
+            self.obstacles.append({"time": self.path[-1][0], **state})
 
     def _action_cb(self, msg: VLAAction) -> None:
         waypoints = json.loads(msg.metadata_json).get("waypoints_m")
@@ -147,6 +156,7 @@ def main() -> None:
                 "checks": node.checks,
                 "states": node.states,
                 "detour_states": node.detours,
+                "obstacle_states": node.obstacles,
             }
             args.save.write_text(json.dumps({**result, **record}), encoding="utf-8")
     finally:
