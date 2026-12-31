@@ -65,6 +65,7 @@ vla_obstacle_stop_node:
     input_topic: /house/cmd_vel_raw
     cmd_vel_topic: /house/cmd_vel
     scan_topic: /house/scan
+    odom_topic: /house/odom
     status_topic: /house/obstacle_stop
     robot_radius_m: 0.18
     margin_m: 0.08

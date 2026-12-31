@@ -5,7 +5,7 @@ import math
 import numpy as np
 import pytest
 
-from vla_ros2.obstacle_stop import ObstacleStop, ObstacleStopConfig, scan_points
+from vla_ros2.obstacle_stop import MovingPoints, ObstacleStop, ObstacleStopConfig, scan_points
 
 CONFIG = ObstacleStopConfig(robot_radius_m=0.2, margin_m=0.1)
 
@@ -94,3 +94,56 @@ def test_rejects_impossible_settings() -> None:
         ObstacleStopConfig(robot_radius_m=0.0)
     with pytest.raises(ValueError, match="margin_m"):
         ObstacleStopConfig(robot_radius_m=0.2, margin_m=-0.1)
+
+
+def _scan(robot: tuple[float, float, float], things: list[tuple[float, float, float]]):
+    """Ranges to round ``things`` (x, y, radius), one beam for each degree from -180."""
+
+    beams = np.exp(1j * (np.radians(np.arange(360) - 180.0) + robot[2]))
+    ranges = np.full(360, np.inf)
+    for x, y, radius in things:
+        centre = complex(x - robot[0], y - robot[1])
+        along = (centre * beams.conj()).real
+        inside = radius**2 - np.abs(centre) ** 2 + along**2
+        hit = (inside >= 0) & (along > 0)
+        ranges[hit] = np.minimum(ranges[hit], along[hit] - np.sqrt(inside[hit]))
+    return ranges
+
+
+def _moving(finder: MovingPoints, stamp: float, robot, things) -> int:
+    ranges = _scan(robot, things)
+    seen = scan_points(ranges, -math.pi, math.pi / 180, 0.1, 8.0)
+    points = seen * np.exp(1j * robot[2]) + complex(robot[0], robot[1])
+    return int(finder.update(stamp, ranges, -math.pi, math.pi / 180, robot, points).sum())
+
+
+def test_finds_what_moves_and_not_what_the_robot_passes() -> None:
+    still = [(2.0, 0.5, 0.3), (3.0, -1.0, 0.02), (1.0, 1.5, 0.02)]
+    finder = MovingPoints()
+    for step in range(20):  # the robot drives a curve
+        t = 0.2 * step
+        assert _moving(finder, t, (0.3 * t, 0.02 * t, 0.3 * t), still) == 0
+    robot = (0.0, 0.0, 0.0)
+    finder = MovingPoints()
+    _moving(finder, 0.0, robot, [*still, (3.0, 1.2, 0.2)])
+    _moving(finder, 0.2, robot, [*still, (2.8, 1.2, 0.2)])
+    assert _moving(finder, 0.4, robot, [*still, (2.6, 1.2, 0.2)]) >= 3
+    # It has stopped. Soon it is like anything else.
+    for t in (0.6, 0.8, 1.0, 1.2):
+        count = _moving(finder, t, robot, [*still, (2.6, 1.2, 0.2)])
+    assert count == 0
+
+
+def test_keeps_further_away_from_what_moves() -> None:
+    stop = ObstacleStop(CONFIG)
+    ahead = _points((0.9, 0.0))
+    assert stop.limit(ahead, 0.3, 0.0, 0.0).linear_x == 0.3
+    assert stop.limit(ahead, 0.3, 0.0, 0.0, moving=ahead[:0]).linear_x == 0.3
+    assert stop.limit(ahead, 0.3, 0.0, 0.0, moving=ahead).linear_x < 0.2
+    assert stop.limit(ahead, 0.3, 0.0, 0.5, moving=ahead).linear_x < 0.2
+    # Away from it, or with enough room, the robot drives on.
+    assert stop.limit(ahead, -0.3, 0.0, 0.0, moving=ahead).linear_x == -0.3
+    far = _points((3.0, 0.0))
+    assert stop.limit(far, 0.3, 0.0, 0.0, moving=far).linear_x == 0.3
+    still = ObstacleStop(ObstacleStopConfig(robot_radius_m=0.2, margin_m=0.1, moving_speed=0.0))
+    assert still.limit(ahead, 0.3, 0.0, 0.0, moving=ahead).linear_x == 0.3

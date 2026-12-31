@@ -50,7 +50,7 @@ class DetourNode(Node):
         # Nav2 drives to this far in front of where the goal was seen.
         self.declare_parameter("stand_off_m", 0.8)
         # First straight back by this much: right in front of an obstacle there is no room to turn
-        # away. The speed is in m/s.
+        # away. Each time that Nav2 fails it is that much more. The speed is in m/s.
         self.declare_parameter("back_off_m", 0.25)
         self.declare_parameter("back_off_speed", 0.1)
         self.declare_parameter("detour_timeout_sec", 60.0)
@@ -187,9 +187,10 @@ class DetourNode(Node):
     def _back_off(self, start: Pose, pose: Pose, now: float) -> None:
         moved = math.hypot(pose.x - start.x, pose.y - start.y)
         # Twice the time that it takes: something behind the robot may stop it.
-        enough = 2 * self._back_off_m / max(self._back_off_speed, 1e-3)
+        distance = self._back_off_m * (1 + self._failures)
+        enough = 2 * distance / max(self._back_off_speed, 1e-3)
         back = Twist()
-        if moved < self._back_off_m and now - self._backing_at < enough:
+        if moved < distance and now - self._backing_at < enough:
             back.linear.x = -self._back_off_speed
             self._cmd_vel_pub.publish(back)
             return
