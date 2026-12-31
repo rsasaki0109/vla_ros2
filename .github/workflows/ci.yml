@@ -37,6 +37,7 @@ jobs:
       - run: pip install -e ".[dev]"
       # setup-python shadows /usr/bin/python3; pin empy 3.x (ROS rosidl is incompatible with empy 4).
       - run: pip install "empy==3.3.4" catkin_pkg lark
+      - run: sudo apt-get install -y ros-jazzy-nav2-msgs
       - name: Build and run launch smoke test
         shell: bash
         run: |

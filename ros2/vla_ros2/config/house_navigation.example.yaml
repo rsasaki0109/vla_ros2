@@ -53,7 +53,7 @@ vla_task_sequencer_node:
 vla_controller_bridge_node:
   ros__parameters:
     action_topic: /house/action
-    cmd_vel_topic: /house/cmd_vel_raw
+    cmd_vel_topic: /house/cmd_vel_policy
     publish_parsed: false
     enable_actuation: true
     publish_cmd_vel: true
@@ -67,3 +67,14 @@ vla_obstacle_stop_node:
     status_topic: /house/obstacle_stop
     robot_radius_m: 0.18
     margin_m: 0.08
+vla_detour_node:
+  ros__parameters:
+    dry_run: false
+    policy_cmd_topic: /house/cmd_vel_policy
+    nav_cmd_topic: /house/cmd_vel_nav
+    cmd_vel_topic: /house/cmd_vel_raw
+    goal_topic: /house/goal
+    task_status_topic: /house/task_status
+    obstacle_status_topic: /house/obstacle_stop
+    odom_topic: /house/odom
+    detour_status_topic: /house/detour

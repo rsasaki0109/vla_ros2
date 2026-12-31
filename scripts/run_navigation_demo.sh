@@ -12,7 +12,7 @@
 #
 # Environment:
 #   START="X Y YAW"  where the robot starts (default: "3.0 -2.0 -0.1", beside the living room)
-#   BOX="X Y"        puts a box there, to see the robot stop in front of it (default: none)
+#   BOX="X Y"        puts a box there, to see the robot stop in front of it and drive around it
 #   VLA_ROS2_VENV    virtual environment (default: .venv-navigation)
 #
 # Do not use `set -u` — sourcing ROS setup files references unset variables.
@@ -25,6 +25,7 @@ WORKSPACE="${VENV_DIR}/ros2_ws"
 MODELS="${ROOT}/models"
 HOUSE="${MODELS}/small_house_world"
 CONFIG="${ROOT}/ros2/vla_ros2/config/house_navigation.example.yaml"
+NAV2_CONFIG="${ROOT}/ros2/vla_ros2/config/house_nav2.example.yaml"
 LOGS="${ROOT}/log/navigation_demo"
 ROS_SETUP="/opt/ros/jazzy/setup.bash"
 
@@ -66,6 +67,10 @@ command -v cmake >/dev/null && command -v c++ >/dev/null || missing+=(cmake buil
 command -v git >/dev/null || missing+=(git)
 [[ -d /opt/ros/jazzy/share/ros_gz_sim ]] || missing+=(ros-jazzy-ros-gz-sim)
 [[ -d /opt/ros/jazzy/share/ros_gz_bridge ]] || missing+=(ros-jazzy-ros-gz-bridge)
+for package in nav2-planner nav2-navfn-planner nav2-controller \
+  nav2-regulated-pure-pursuit-controller nav2-bt-navigator nav2-lifecycle-manager; do
+  [[ -d "/opt/ros/jazzy/share/${package//-/_}" ]] || missing+=("ros-jazzy-${package}")
+done
 ((${#missing[@]} == 0)) || die "install these first: sudo apt install ${missing[*]}"
 
 # --- Install and download what is not there yet ---
@@ -132,6 +137,13 @@ start() { # <name> <command...>
   pids+=("$!")
 }
 
+start_nav2() { # <executable> <package> [ROS arguments...]
+  local name=$1 package=$2
+  shift 2
+  start "${name}" "/opt/ros/jazzy/lib/${package}/${name}" \
+    --ros-args --params-file "${NAV2_CONFIG}" "$@"
+}
+
 cleanup() {
   local pid
   trap '' INT TERM
@@ -170,12 +182,21 @@ start bridge "/opt/ros/jazzy/lib/ros_gz_bridge/parameter_bridge" \
   "/house/camera@sensor_msgs/msg/Image[gz.msgs.Image" \
   "/house/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry" \
   "/house/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan" \
-  "/house/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist"
+  "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock" \
+  "/house/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V" \
+  "/house/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist" \
+  --ros-args -r /house/tf:=/tf
 # Not `ros2 run`: a signal must reach the node itself.
 start node "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_runtime_node" \
   --ros-args --params-file "${CONFIG}"
 start controller "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_controller_bridge_node" \
   --ros-args --params-file "${CONFIG}"
+start detour "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_detour_node" \
+  --ros-args --params-file "${CONFIG}"
+start_nav2 planner_server nav2_planner
+start_nav2 controller_server nav2_controller -r cmd_vel:=/house/cmd_vel_nav
+start_nav2 bt_navigator nav2_bt_navigator
+start_nav2 lifecycle_manager nav2_lifecycle_manager -r __node:=lifecycle_manager
 start obstacle_stop "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_obstacle_stop_node" \
   --ros-args --params-file "${CONFIG}"
 start arrival "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_arrival_node" \

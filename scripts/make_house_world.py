@@ -97,7 +97,8 @@ def robot(x: float, y: float, yaw: float) -> str:
             <image><width>256</width><height>256</height></image>
             <clip><near>0.05</near><far>40</far></clip></camera></sensor>
         <sensor name="laser" type="gpu_lidar"><pose>0 0 {LASER_HEIGHT} 0 0 0</pose>
-          <topic>house/scan</topic><update_rate>5</update_rate><always_on>1</always_on>
+          <topic>house/scan</topic><gz_frame_id>base_link</gz_frame_id>
+         <update_rate>5</update_rate><always_on>1</always_on>
           <lidar><scan><horizontal><samples>360</samples><min_angle>-3.1416</min_angle>
             <max_angle>3.1241</max_angle></horizontal></scan>
             <range><min>0.18</min><max>8</max></range></lidar></sensor>
@@ -111,6 +112,7 @@ def robot(x: float, y: float, yaw: float) -> str:
               name="gz::sim::systems::OdometryPublisher">
         <odom_topic>house/odom</odom_topic><odom_publish_frequency>20</odom_publish_frequency>
         <robot_base_frame>base_link</robot_base_frame>
+        <tf_topic>house/tf</tf_topic><odom_frame>odom</odom_frame>
       </plugin>
     </model>"""
 

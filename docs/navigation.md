@@ -9,9 +9,9 @@ and weights under the MIT license); it takes about 0.1 s per inference on three 
 ./scripts/run_navigation_demo.sh "blue chair"    # one goal
 ```
 
-You need Ubuntu 24.04 with [ROS 2 Jazzy](../ros2/WORKSPACE.md#1-prerequisites) and
-`sudo apt install ros-jazzy-ros-gz-sim ros-jazzy-ros-gz-bridge`; no GPU. The first run installs into
-`.venv-navigation` and downloads the models and the house, about 3.5 GB in total. The house is
+You need Ubuntu 24.04 with [ROS 2 Jazzy](../ros2/WORKSPACE.md#1-prerequisites), Gazebo and Nav2; no GPU. The
+script names the packages that are missing. The first run installs into `.venv-navigation` and downloads the
+models and the house, about 3.5 GB in total. The house is
 [AWS RoboMaker's small house](https://github.com/aws-robotics/aws-robomaker-small-house-world).
 
 ```text
@@ -19,7 +19,8 @@ vla_task_sequencer_node   the next goal                                     -> /
 vla_arrival_node          goal + camera: in view? how far? arrived?         -> /house/task_status
 vla_goal_search_node      turns until the goal is in view, then passes it on -> /house/instruction
 vla_runtime_node          instruction + camera: OmniVLA-edge, 3 actions/s   -> /house/action
-vla_controller_bridge_node                                                  -> /house/cmd_vel_raw
+vla_controller_bridge_node                                                  -> /house/cmd_vel_policy
+vla_detour_node           the policy's velocity, or Nav2's when it is stuck -> /house/cmd_vel_raw
 vla_obstacle_stop_node    stops in front of what the laser scanner sees     -> /house/cmd_vel
 ```
 
@@ -41,8 +42,7 @@ each time. Asked for an "elephant", it turned until the time was up.
 These drives were without `vla_obstacle_stop_node`. With it, the robot reached all three goals in 16 of 17
 drives; once it drove past a chair and lost it.
 
-- **It stops for obstacles but does not drive around them.** `BOX="5.0 -2.35"` puts a box in the way: the
-  robot stops 8 cm in front of it and stays there.
+- `BOX="5.0 -2.35"` puts a box in the way: the robot stops 8 cm in front of it, and Nav2 drives around it.
 - **It does not explore.** The robot turns on the spot; a goal in another room is not found.
 - **Short descriptions work best**, such as "blue chair". `START="3.6 -1.6 -0.3"` starts elsewhere
   (x, y, heading).
@@ -113,7 +113,32 @@ ros2 run vla_ros2 vla_obstacle_stop_node --ros-args \
   `reaction_sec` are what your robot really reaches; measure them.
 - Set `scanner_pose` if the scanner is not in the middle of the robot, and `min_range_m` if it sees parts of
   the robot. It does not drive in a direction that the scanner does not cover.
-- For driving around obstacles, use a planner such as Nav2, which also has its own collision monitor.
+- It only stops. `vla_detour_node` drives around things.
+
+## Driving around obstacles
+
+OmniVLA-edge heads for its goal and does not plan a way around something. When `vla_obstacle_stop_node` has
+stopped the robot and it is still in the same place 4 s later, `vla_detour_node` lets
+[Nav2](https://docs.nav2.org) take over. The goal is then a position instead of a description: where
+`vla_arrival_node` last saw the object, from its distance and direction and the odometry. The median error of
+that was 0.1 to 0.4 m. The robot drives back a little to have room to turn, Nav2 drives around the obstacle,
+and at the goal, or when Nav2 fails three times, the policy has the robot again.
+
+Nav2 needs no map here: it plans with what the laser scanner has seen so far. Its six processes together took
+about a fifth of a CPU core.
+
+With a box in six different places, one at a time, the robot reached its goals each time. In three of them the
+policy passed the box by itself; in the other three it was stuck without the detour.
+
+[`house_nav2.example.yaml`](../ros2/vla_ros2/config/house_nav2.example.yaml) configures Nav2 for this robot. For
+yours:
+
+- Remap Nav2's `cmd_vel` to `nav_cmd_topic`, and send the policy's velocity to `policy_cmd_topic`.
+- Set `dry_run: false`. With the default, `true`, the node only reports on `/vla/detour` that the policy is stuck.
+- Nav2's `robot_radius` must include the margin of `vla_obstacle_stop_node`. Otherwise it plans paths on which
+  that node stops the robot.
+- The camera images and the odometry need time stamps from the same clock.
+- What the scanner does not see, Nav2 does not avoid either.
 
 ## Use the adapter
 
