@@ -1,0 +1,155 @@
+"""Sits between a velocity source and the robot, and stops it in front of what the laser sees.
+
+    vla_controller_bridge_node -> input_topic -> [this node + LaserScan] -> cmd_vel_topic -> robot
+
+It passes the Twist on, slower or with no linear part when something is in the way, and sends zero
+when the scans or the commands stop. This is an aid, not a certified safety function: a planar
+scanner sees only what crosses its plane, not a table top above it.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from time import monotonic
+from typing import Any
+
+import numpy as np
+from geometry_msgs.msg import Twist
+from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import LaserScan
+from std_msgs.msg import String
+
+from vla_ros2.obstacle_stop import ObstacleStop, ObstacleStopConfig, Points, scan_points
+from vla_ros2_ros.qos import status_qos
+from vla_ros2_ros.spin import spin_node
+
+
+class ObstacleStopNode(Node):
+    def __init__(self) -> None:
+        super().__init__("vla_obstacle_stop_node")
+        self.declare_parameter("input_topic", "/cmd_vel_raw")
+        self.declare_parameter("cmd_vel_topic", "/cmd_vel")
+        self.declare_parameter("scan_topic", "/scan")
+        self.declare_parameter("status_topic", "/vla/obstacle_stop")
+        self.declare_parameter("robot_radius_m", 0.0)  # required
+        self.declare_parameter("margin_m", 0.08)
+        self.declare_parameter("deceleration", 0.5)
+        self.declare_parameter("reaction_sec", 0.3)
+        # Where the scanner is on the robot: x, y (metres), yaw (radians).
+        self.declare_parameter("scanner_pose", [0.0, 0.0, 0.0])
+        # Nearer than this it sees the robot itself. 0: only the range_min of the scan.
+        self.declare_parameter("min_range_m", 0.0)
+        self.declare_parameter("scan_timeout_sec", 0.5)
+        self.declare_parameter("command_timeout_sec", 0.6)
+        self.declare_parameter("publish_hz", 20.0)
+
+        def value(name: str) -> Any:
+            return self.get_parameter(name).value
+
+        self._stop = ObstacleStop(
+            ObstacleStopConfig(
+                robot_radius_m=float(value("robot_radius_m")),
+                margin_m=float(value("margin_m")),
+                deceleration=float(value("deceleration")),
+                reaction_sec=float(value("reaction_sec")),
+            )
+        )
+        x, y, yaw = (float(v) for v in value("scanner_pose"))
+        self._mount = (x, y, yaw)
+        self._min_range = float(value("min_range_m"))
+        self._scan_timeout = float(value("scan_timeout_sec"))
+        self._command_timeout = float(value("command_timeout_sec"))
+
+        self._points: Points | None = None
+        self._seen = (0.0, 0.0)  # first and last angle of the scan, on the robot
+        self._scan_at = 0.0
+        self._command: Twist | None = None  # None: the robot was told to stop
+        self._command_at = 0.0
+        self._state = ""
+
+        self.create_subscription(
+            LaserScan, str(value("scan_topic")), self._scan_cb, qos_profile_sensor_data
+        )
+        self.create_subscription(Twist, str(value("input_topic")), self._command_cb, 10)
+        self._cmd_vel_pub = self.create_publisher(Twist, str(value("cmd_vel_topic")), 10)
+        self._status_pub = self.create_publisher(String, str(value("status_topic")), status_qos(10))
+        self.create_timer(1.0 / max(1.0, float(value("publish_hz"))), self._tick)
+        self.get_logger().info("vla_obstacle_stop_node ready")
+
+    def _scan_cb(self, msg: LaserScan) -> None:
+        ranges = np.asarray(msg.ranges, dtype=np.float64)
+        # Infinite means that nothing is there. A scan without any valid value is a broken one.
+        if not ((ranges >= msg.range_min) & ~np.isnan(ranges)).any():
+            return
+        self._points = scan_points(
+            ranges,
+            msg.angle_min,
+            msg.angle_increment,
+            max(msg.range_min, self._min_range),
+            msg.range_max,
+            self._mount,
+        )
+        ends = (msg.angle_min, msg.angle_min + msg.angle_increment * (len(ranges) - 1))
+        self._seen = (min(ends) + self._mount[2], max(ends) + self._mount[2])
+        self._scan_at = monotonic()
+
+    def _command_cb(self, msg: Twist) -> None:
+        self._command = msg
+        self._command_at = monotonic()
+
+    def _tick(self) -> None:
+        command = self._command
+        if command is None:
+            return
+        now = monotonic()
+        if now - self._command_at > self._command_timeout:
+            self._command = None
+            self._cmd_vel_pub.publish(Twist())
+            self._report("no_command", math.inf)
+            return
+        if self._points is None or now - self._scan_at > self._scan_timeout:
+            self._cmd_vel_pub.publish(Twist())
+            self._report("no_scan", math.inf)
+            return
+        x, y, yaw_rate = command.linear.x, command.linear.y, command.angular.z
+        out = Twist()
+        out.angular.z = yaw_rate
+        speed = math.hypot(x, y)
+        if speed > 0 and not self._sees(math.atan2(y, x)):
+            self._cmd_vel_pub.publish(out)
+            self._report("not_in_view", math.inf)
+            return
+        limited = self._stop.limit(self._points, x, y, yaw_rate)
+        out.linear.x, out.linear.y = limited.linear_x, limited.linear_y
+        self._cmd_vel_pub.publish(out)
+        left = math.hypot(limited.linear_x, limited.linear_y)
+        state = "clear" if left >= speed - 1e-6 else "slowing" if left > 0 else "blocked"
+        self._report(state, limited.free_m)
+
+    def _sees(self, direction: float) -> bool:
+        """Whether the scan covers what is ahead when driving in this direction."""
+
+        first, last = self._seen
+        return (direction - first) % (2 * math.pi) <= last - first + 0.02
+
+    def _report(self, state: str, free_m: float) -> None:
+        if state != self._state:
+            log = self.get_logger()
+            text = f"{self._state or 'start'} -> {state}"
+            if state in {"no_scan", "not_in_view", "blocked"}:
+                log.warning(text)
+            else:
+                log.info(text)
+            self._state = state
+        status = {"state": state, "free_m": None if math.isinf(free_m) else round(free_m, 2)}
+        self._status_pub.publish(String(data=json.dumps(status)))
+
+
+def main(args: list[str] | None = None) -> None:
+    spin_node(ObstacleStopNode, args)
+
+
+if __name__ == "__main__":
+    main()

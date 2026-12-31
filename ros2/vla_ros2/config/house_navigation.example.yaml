@@ -53,9 +53,17 @@ vla_task_sequencer_node:
 vla_controller_bridge_node:
   ros__parameters:
     action_topic: /house/action
-    cmd_vel_topic: /house/cmd_vel
+    cmd_vel_topic: /house/cmd_vel_raw
     publish_parsed: false
     enable_actuation: true
     publish_cmd_vel: true
     cmd_vel_timeout_sec: 0.6
     log_every_n: 30
+vla_obstacle_stop_node:
+  ros__parameters:
+    input_topic: /house/cmd_vel_raw
+    cmd_vel_topic: /house/cmd_vel
+    scan_topic: /house/scan
+    status_topic: /house/obstacle_stop
+    robot_radius_m: 0.18
+    margin_m: 0.08

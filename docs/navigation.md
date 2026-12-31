@@ -19,7 +19,8 @@ vla_task_sequencer_node   the next goal                                     -> /
 vla_arrival_node          goal + camera: in view? how far? arrived?         -> /house/task_status
 vla_goal_search_node      turns until the goal is in view, then passes it on -> /house/instruction
 vla_runtime_node          instruction + camera: OmniVLA-edge, 3 actions/s   -> /house/action
-vla_controller_bridge_node                                                  -> /house/cmd_vel
+vla_controller_bridge_node                                                  -> /house/cmd_vel_raw
+vla_obstacle_stop_node    stops in front of what the laser scanner sees     -> /house/cmd_vel
 ```
 
 ## What to expect
@@ -37,7 +38,11 @@ What is already near when the instruction comes does not count (see below), so i
 was up. It never reported an arrival at the wrong place: it was 0.7 to 1.6 m from the middle of the object
 each time. Asked for an "elephant", it turned until the time was up.
 
-- **It is no collision avoidance.** Nothing keeps the robot from driving into furniture or people.
+These drives were without `vla_obstacle_stop_node`. With it, the robot reached all three goals in 16 of 17
+drives; once it drove past a chair and lost it.
+
+- **It stops for obstacles but does not drive around them.** `BOX="5.0 -2.35"` puts a box in the way: the
+  robot stops 8 cm in front of it and stays there.
 - **It does not explore.** The robot turns on the spot; a goal in another room is not found.
 - **Short descriptions work best**, such as "blue chair". `START="3.6 -1.6 -0.3"` starts elsewhere
   (x, y, heading).
@@ -83,6 +88,32 @@ ros2 run vla_ros2 vla_arrival_node --ros-args \
 
 Two simpler ways did not work in this house: the distance that OmniVLA-edge itself predicts stayed at 3–7 m
 in front of the goal, and SmolVLM2-500M gave nearly the same answer near and far (AUROC 0.61 on 30 images).
+
+## Stopping for obstacles
+
+OmniVLA-edge often keeps clear of furniture, but nothing guarantees it. `vla_obstacle_stop_node` sits between
+the controller bridge and the robot. It follows the path of the velocity command, curves included, through the
+latest laser scan (`sensor_msgs/LaserScan`), and limits the speed so that the robot can stop `margin_m` before
+anything. Turning on the spot stays possible. Without a fresh scan the robot does not move at all.
+
+The simulated robot was driven blindly from 8 places, 32 times, at 0.3 and 0.5 m/s: without the node it hit
+something 12 times, with it never.
+
+It works with any source of `Twist` commands:
+
+```bash
+ros2 run vla_ros2 vla_obstacle_stop_node --ros-args \
+  -p input_topic:=/cmd_vel_raw -p cmd_vel_topic:=/cmd_vel -p scan_topic:=/scan \
+  -p robot_radius_m:=0.18 -p deceleration:=0.5 -p reaction_sec:=0.3
+```
+
+- **It is an aid, not a certified safety function.** Keep the emergency stop of the robot.
+- A planar scanner sees only what crosses its plane: no table top above it, no step down, often no glass.
+- `robot_radius_m` is a circle around the whole robot, from its turning center. `deceleration` and
+  `reaction_sec` are what your robot really reaches; measure them.
+- Set `scanner_pose` if the scanner is not in the middle of the robot, and `min_range_m` if it sees parts of
+  the robot. It does not drive in a direction that the scanner does not cover.
+- For driving around obstacles, use a planner such as Nav2, which also has its own collision monitor.
 
 ## Use the adapter
 

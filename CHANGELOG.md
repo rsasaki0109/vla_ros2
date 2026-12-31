@@ -12,6 +12,8 @@ All notable changes to `vla_ros2` are documented here.
 - `vla_goal_search_node` turns the robot until its goal comes into view and only then lets the policy
   drive. With `vla_task_sequencer_node`, the navigation demo visits several goals in one drive.
   If a full turn shows nothing, a less certain sight of the goal is enough.
+- `vla_obstacle_stop_node` limits a `Twist` with a laser scan, so that a mobile robot stops before it hits
+  something. The navigation demo uses it.
 - `vla_cpp`: Evo-1 GGUFs (`model: evo1`), checked in the LIBERO simulator through ROS 2
   (`libero_evo1.example.yaml`, `libero_ros2_bridge.py --binary-gripper`).
 - `vla_cpp`: `vision_gguf` encodes the images on OpenVINO (`[vla-cpp-openvino]`,
