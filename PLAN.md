@@ -185,6 +185,7 @@ adapters). `BaseVLA.predict(image=None, instruction=None, *, observation=None,
 | pi0      | no                   | `[openpi]`       | local disabled by default; `enable_local=True` |
 | groot    | no                   | —                | experimental placeholder; no inference ships |
 | vla-cpp  | no                   | `[vla-cpp]`      | SmolVLA GGUF via `vla-server` on localhost; no torch |
+| omnivla-edge | no               | `[omnivla]`      | navigation: `base_twist` from one camera and a goal description; CPU |
 
 ---
 

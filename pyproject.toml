@@ -48,6 +48,8 @@ smolvla = ["lerobot[smolvla]>=0.5.1,<0.6.0"]
 vla-cpp = ["pyzmq>=24", "protobuf>=3.20", "tokenizers>=0.15"]
 # Image encoder on OpenVINO (vla_cpp adapter, vision_gguf).
 vla-cpp-openvino = ["vla_ros2[vla-cpp]", "openvino>=2024.6", "gguf>=0.10"]
+# Navigation with OmniVLA-edge; a CPU is enough.
+omnivla = ["torch", "transformers>=4.40", "efficientnet-pytorch==0.7.1", "huggingface_hub"]
 playground = ["gradio>=4.0"]
 # VLM success detector (SmolVLM2). Use a separate env from [openvla], which pins
 # transformers 4.40.
@@ -85,6 +87,7 @@ pi0 = "vla_ros2.adapters.pi0:Pi0Adapter"
 smolvla = "vla_ros2.adapters.smolvla:SmolVLAAdapter"
 groot = "vla_ros2.adapters.groot:GR00TAdapter"
 vla-cpp = "vla_ros2.adapters.vla_cpp:VlaCppAdapter"
+omnivla-edge = "vla_ros2.adapters.omnivla_edge:OmniVLAEdgeAdapter"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/vla_ros2"]

@@ -4,6 +4,9 @@ All notable changes to `vla_ros2` are documented here.
 
 ## [Unreleased]
 
+- Navigation: the `omnivla-edge` adapter (`[omnivla]`) drives a wheeled robot to what the instruction
+  names, on a CPU, and `vla_controller_bridge_node` publishes its `base_twist` actions as `Twist`.
+  `scripts/run_navigation_demo.sh` runs it in a simulated house (`docs/navigation.md`).
 - `vla_cpp`: Evo-1 GGUFs (`model: evo1`), checked in the LIBERO simulator through ROS 2
   (`libero_evo1.example.yaml`, `libero_ros2_bridge.py --binary-gripper`).
 - `vla_cpp`: `vision_gguf` encodes the images on OpenVINO (`[vla-cpp-openvino]`,
