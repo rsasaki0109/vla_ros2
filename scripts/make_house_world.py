@@ -115,8 +115,8 @@ def house(world: str) -> str:
     world = re.sub(r"<gui>.*?</gui>", "", world, flags=re.S)
     world = re.sub(r"<physics.*?</physics>", SYSTEMS, world, flags=re.S)
     world = world.replace("<pose frame=''>", "<pose>")
-    # The pictures on the walls are photos whose files Gazebo Sim does not find.
-    world = re.sub(r"<model name='(Desk)?Portrait.*?</model>", "", world, flags=re.S)
+    # Gazebo Sim does not find the pictures on the walls, and the televisions show photos of people.
+    world = re.sub(r"<model name='((Desk)?Portrait|TV_).*?</model>", "", world, flags=re.S)
     # Shadows make software rendering several times slower.
     return re.sub(r"<cast_shadows>1<", "<cast_shadows>0<", world)
 

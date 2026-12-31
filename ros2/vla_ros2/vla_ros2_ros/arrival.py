@@ -164,6 +164,7 @@ class ArrivalNode(Node):
         msg.latency_ms = latency_ms
         msg.metadata_json = json.dumps(
             {
+                "seen": self._judge.seen,
                 "distance_m": round(distance, 2) if math.isfinite(distance) else None,
                 "box": [round(v, 3) for v in detection.box],
             }

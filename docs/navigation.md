@@ -5,9 +5,8 @@ and without a map. The model is [OmniVLA-edge](https://github.com/NHirose/OmniVL
 and weights under the MIT license); it takes about 0.1 s per inference on three CPU cores.
 
 ```bash
-./scripts/run_navigation_demo.sh                  # "refrigerator"
-./scripts/run_navigation_demo.sh "blue chair"     # same start, another goal
-./scripts/run_navigation_demo.sh "wooden door"
+./scripts/run_navigation_demo.sh                 # "refrigerator", then "blue chair", then "wooden door"
+./scripts/run_navigation_demo.sh "blue chair"    # one goal
 ```
 
 You need Ubuntu 24.04 with [ROS 2 Jazzy](../ros2/WORKSPACE.md#1-prerequisites) and
@@ -16,24 +15,38 @@ You need Ubuntu 24.04 with [ROS 2 Jazzy](../ros2/WORKSPACE.md#1-prerequisites) a
 [AWS RoboMaker's small house](https://github.com/aws-robotics/aws-robomaker-small-house-world).
 
 ```text
-Gazebo camera -> vla_runtime_node (OmniVLA-edge, 3 actions/s) -> /house/action
-  -> vla_controller_bridge_node -> /house/cmd_vel -> wheels
-Gazebo camera -> vla_arrival_node (OWL-ViT, 2 checks/s) -> /house/task_status -> stop
+vla_task_sequencer_node   the next goal                                     -> /house/goal
+vla_arrival_node          goal + camera: in view? how far? arrived?         -> /house/task_status
+vla_goal_search_node      turns until the goal is in view, then passes it on -> /house/instruction
+vla_runtime_node          instruction + camera: OmniVLA-edge, 3 actions/s   -> /house/action
+vla_controller_bridge_node                                                  -> /house/cmd_vel
 ```
 
 ## What to expect
 
-From the start of the demo, a spot chosen because all three goals work from it, the robot stopped at its
-goal in all 12 runs, 4 for each instruction. From four other starts, not used to tune anything, it did in
-all 12 runs. It came to rest 0.5 to 1.7 m from the middle of the object, after 9 to 21 s of driving. Told
-to go to a "bed" or an "elephant", which the house does not show there, it did not report an arrival.
+In the order of the demo, the robot reached all three goals in 7 of 7 drives, in about 50 s each. Turned
+away from the kitchen at the start, it did so from one of two other places. In the five other orders it
+reached all three in 3 of 5 drives.
 
-Not every start works: from one spot the robot drove past the wooden door.
+What failed was always the same: looking for the refrigerator from 4 to 6 m away. The detector is unsure
+about it from there, so the robot kept turning until the time was up. In these 14 drives it never reported
+an arrival at the wrong place: it was 0.7 to 1.4 m from the middle of the object each time. Asked for an
+"elephant", it turned until the time was up.
 
-- **The goal must be in view at the start.** The robot does not look around for it.
 - **It is no collision avoidance.** Nothing keeps the robot from driving into furniture or people.
+- **It does not explore.** The robot turns on the spot; a goal in another room is not found.
 - **Short descriptions work best**, such as "blue chair". `START="3.6 -1.6 -0.3"` starts elsewhere
   (x, y, heading).
+
+## Finding the goal
+
+OmniVLA-edge heads for what it sees and does not look for a goal behind it: sent from the refrigerator to
+the door out of view, it wandered off. `vla_goal_search_node` therefore stands between whoever names the
+goal and the runtime. As long as the arrival checks do not see the goal, it turns the robot on the spot;
+after two checks that see it, it passes the instruction on. If the goal stays out of sight for 5 s on the
+way, it searches again.
+
+The node publishes turning actions only with `dry_run: false`; like everywhere, the default is `true`.
 
 ## Stopping at the goal
 
@@ -41,7 +54,8 @@ OmniVLA-edge does not say when it has arrived, so `vla_arrival_node` watches the
 open-vocabulary detector, [OWL-ViT](https://huggingface.co/google/owlvit-base-patch32) (Apache-2.0, about
 0.6 s on two CPU cores), finds the object that the instruction names. Where the bottom of its box meets
 the floor gives the distance. Two checks in a row within `near_m` (1.5 m) report `success` on the
-`VLATaskStatus` topic; the sender then stops repeating the instruction, and the runtime stops the robot.
+`VLATaskStatus` topic. The instruction then ends, the runtime stops the robot, and the sequencer sends the
+next goal.
 
 It works with other navigation models too:
 

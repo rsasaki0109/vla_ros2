@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Send one instruction to the robot in the simulated house and report whether it arrived.
+"""Watch the robot in the simulated house and report whether it reached its goals.
 
-``run_navigation_demo.sh`` starts everything this needs. The instruction is repeated until
-``vla_arrival_node`` sees that the robot has arrived; without it the runtime node stops, because the
-model never does.
+``run_navigation_demo.sh`` starts everything this needs. ``vla_task_sequencer_node`` sends one goal
+after another; this script only watches, and compares with where the objects really are.
 """
 
 from __future__ import annotations
@@ -20,7 +19,7 @@ from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from std_msgs.msg import String
 from vla_ros2_msgs.msg import VLAAction, VLAStatus, VLATaskStatus
-from vla_ros2_ros.qos import action_qos, instruction_qos, status_qos
+from vla_ros2_ros.qos import action_qos, status_qos
 
 PREFIX = "/house"
 # Where the objects are, only to check the result; the robot does not get this.
@@ -29,48 +28,47 @@ GOALS = {
     "blue chair": [(7.12, 0.21), (6.26, 0.22)],
     "wooden door": [(6.00, -5.55)],
 }
+REST_SEC = 2.0  # to let the robot come to rest at the last goal
 
 
-class Navigator(Node):
-    def __init__(self, instruction: str) -> None:
-        super().__init__("house_navigator")
-        self.instruction = instruction
-        self.instruction_pub = self.create_publisher(
-            String, f"{PREFIX}/instruction", instruction_qos(1)
-        )
+class Watcher(Node):
+    def __init__(self) -> None:
+        super().__init__("house_watcher")
         self.create_subscription(Odometry, f"{PREFIX}/odom", self._odom_cb, 10)
         self.create_subscription(VLAAction, f"{PREFIX}/action", self._action_cb, action_qos(10))
         self.create_subscription(VLAStatus, f"{PREFIX}/status", self._status_cb, status_qos(10))
         self.create_subscription(
-            VLATaskStatus, f"{PREFIX}/task_status", self._task_status_cb, status_qos(10)
+            VLATaskStatus, f"{PREFIX}/task_status", self._check_cb, status_qos(10)
         )
-        self.create_timer(0.2, self._send)
+        self.create_subscription(String, f"{PREFIX}/search_status", self._search_cb, status_qos(10))
         self.status: VLAStatus | None = None
         self.path: list[tuple[float, float, float, float]] = []  # sim time, x, y, yaw
         self.plans: list[tuple[float, list[list[float]]]] = []  # sim time, waypoints
         self.checks: list[dict[str, Any]] = []  # of vla_arrival_node
-        self.stopped = False
-        self.first_action_at: float | None = None
-
-    def _send(self) -> None:
-        if not self.stopped:
-            self.instruction_pub.publish(String(data=self.instruction))
+        self.states: list[dict[str, Any]] = []  # changes of vla_goal_search_node
+        self.arrivals: dict[str, tuple[float, float, float, float]] = {}  # task_id -> pose
+        self.first_check_at: float | None = None
 
     def _status_cb(self, msg: VLAStatus) -> None:
         self.status = msg
 
-    def _task_status_cb(self, msg: VLATaskStatus) -> None:
-        if msg.instruction != self.instruction:
+    def _check_cb(self, msg: VLATaskStatus) -> None:
+        self.first_check_at = self.first_check_at or monotonic()
+        if not self.path:
             return
-        self.stopped = self.stopped or msg.success
-        if self.path:
-            check = {"time": self.path[-1][0], "score": msg.confidence, "phase": msg.answer_text}
-            self.checks.append({**check, **json.loads(msg.metadata_json)})
+        if msg.success:
+            self.arrivals.setdefault(msg.task_id, self.path[-1])
+        check = {"time": self.path[-1][0], "goal": msg.instruction, "score": msg.confidence}
+        self.checks.append({**check, "phase": msg.answer_text, **json.loads(msg.metadata_json)})
+
+    def _search_cb(self, msg: String) -> None:
+        state = json.loads(msg.data)
+        if self.path and (not self.states or {**self.states[-1], **state} != self.states[-1]):
+            self.states.append({"time": self.path[-1][0], **state})
 
     def _action_cb(self, msg: VLAAction) -> None:
-        self.first_action_at = self.first_action_at or monotonic()
-        if self.path:
-            waypoints = json.loads(msg.metadata_json).get("waypoints_m", [])
+        waypoints = json.loads(msg.metadata_json).get("waypoints_m")
+        if self.path and waypoints:
             self.plans.append((self.path[-1][0], waypoints))
 
     def _odom_cb(self, msg: Odometry) -> None:
@@ -80,64 +78,68 @@ class Navigator(Node):
         self.path.append((stamp, p.x, p.y, 2 * atan2(q.z, q.w)))
 
 
-def distance(
-    goals: list[tuple[float, float]] | None, pose: tuple[float, float, float, float]
-) -> float | None:
+def distance(goal: str, pose: tuple[float, float, float, float]) -> float | None:
     """From the robot to the middle of the object; its front is up to half a metre nearer."""
 
-    if goals is None:
+    if goal not in GOALS:
         return None
-    return round(min(hypot(x - pose[1], y - pose[2]) for x, y in goals), 2)
+    return round(min(hypot(x - pose[1], y - pose[2]) for x, y in GOALS[goal]), 2)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("instruction", nargs="?", default="refrigerator")
-    parser.add_argument(
-        "--goal", type=float, nargs=2, metavar=("X", "Y"), help="where it is, to check the result"
-    )
-    parser.add_argument("--timeout", type=float, default=60.0, help="seconds of driving")
+    parser.add_argument("goals", nargs="+")
+    parser.add_argument("--timeout", type=float, default=90.0, help="seconds for each goal")
     parser.add_argument("--startup-timeout", type=float, default=120.0)
     parser.add_argument("--save", type=Path, help="save the run for record_navigation.py")
     args = parser.parse_args()
-    goals = [tuple(args.goal)] if args.goal else GOALS.get(args.instruction)
 
     rclpy.init()
-    node = Navigator(args.instruction)
+    node = Watcher()
     started = monotonic()
-    stop_at: float | None = None
+    arrived_at = started
+    done = 0
     try:
-        while stop_at is None or monotonic() < stop_at:
+        while done < len(args.goals):
             rclpy.spin_once(node, timeout_sec=0.05)
             now = monotonic()
-            if node.first_action_at is None:
+            if node.first_check_at is None:
                 if now - started > args.startup_timeout:
-                    text = node.status.status_text if node.status else "no status received"
-                    raise TimeoutError(f"no action on {PREFIX}/action; runtime: {text}")
-            elif stop_at is None and (node.stopped or now - node.first_action_at > args.timeout):
-                stop_at = now + 2.0  # let the robot come to rest
-        driven = sum(
-            hypot(b[1] - a[1], b[2] - a[2])
-            for a, b in zip(node.path[:-1], node.path[1:], strict=True)
-        )
+                    raise TimeoutError(f"no check on {PREFIX}/task_status")
+                arrived_at = now
+            elif len(node.arrivals) > done:
+                done, arrived_at = len(node.arrivals), now
+            elif now - arrived_at > args.timeout:
+                break
+        rest_until = monotonic() + REST_SEC
+        while monotonic() < rest_until:
+            rclpy.spin_once(node, timeout_sec=0.05)
+        poses = list(node.arrivals.values())
         result = {
-            "instruction": args.instruction,
-            "stopped": node.stopped,
-            "start_distance_m": distance(goals, node.path[0]),
-            "final_distance_m": distance(goals, node.path[-1]),
-            "driven_m": round(driven, 2),
-            "seconds": round((stop_at or 0) - 2.0 - (node.first_action_at or 0), 1),
-            "actions": len(node.plans),
+            "goals": args.goals,
+            "arrived": done,
+            "distances_m": [
+                distance(goal, pose) for goal, pose in zip(args.goals, poses, strict=False)
+            ],
+            "driven_m": round(
+                sum(
+                    hypot(b[1] - a[1], b[2] - a[2])
+                    for a, b in zip(node.path[:-1], node.path[1:], strict=True)
+                ),
+                2,
+            ),
+            "seconds": round(node.path[-1][0] - node.checks[0]["time"]) if node.checks else None,
             "avg_latency_ms": round(node.status.avg_latency_ms) if node.status else None,
         }
         print(json.dumps(result), flush=True)
         if args.save:
-            args.save.write_text(
-                json.dumps(
-                    {**result, "path": node.path, "plans": node.plans, "checks": node.checks}
-                ),
-                encoding="utf-8",
-            )
+            record = {
+                "path": node.path,
+                "plans": node.plans,
+                "checks": node.checks,
+                "states": node.states,
+            }
+            args.save.write_text(json.dumps({**result, **record}), encoding="utf-8")
     finally:
         node.destroy_node()
         rclpy.try_shutdown()

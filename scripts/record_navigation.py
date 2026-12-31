@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Make the navigation video of the README from saved runs of the house demo.
+"""Make the navigation video of the README from a saved run of the house demo.
 
-    ./scripts/run_navigation_demo.sh "refrigerator" --save runs/refrigerator.json   # and so on
+    ./scripts/run_navigation_demo.sh "refrigerator" "blue chair" "wooden door" --save run.json
     source /opt/ros/jazzy/setup.bash
-    /usr/bin/python3.12 scripts/record_navigation.py runs/refrigerator.json runs/blue_chair.json \\
+    /usr/bin/python3.12 scripts/record_navigation.py run.json \\
         --house models/small_house_world --output docs/assets/house_navigation.webp
 
-Gazebo renders the recorded poses again, from behind the robot and from its own camera. The lines
-show the first seven waypoints that the model predicted. Only runs that arrived are accepted.
+Gazebo renders the recorded poses again, from above and from the robot's own camera. The dots are
+the first seven waypoints that the policy predicted. Only a run that reached every goal is accepted.
 """
 
 from __future__ import annotations
@@ -31,20 +31,22 @@ GZ_PYTHON = "/opt/ros/jazzy/opt/gz_{}_vendor/lib/python"
 WIDTH, HEIGHT = 800, 450
 FPS = 12.5
 SPEED = 2.0
-CHASE_FOV = 1.3
-# Behind and above the robot: metres back, metres up, pitch.
-CHASE = (1.8, 1.4, 0.36)
+CHASE_FOV = 1.05
+CHASE_NEAR = 2.2  # leaves out the lamps between the camera and the robot
+# Above and behind the robot, always looking in the same direction: metres back, metres up, pitch.
+CHASE = (2.8, 2.8, 0.7)
 MAP_CENTER, MAP_HEIGHT, MAP_FOV, MAP_SIZE = (5.9, -1.7), 9.0, 0.88, 560
+CAPTIONS = {"looking": "looking", "turning": "looking around", "driving": "driving"}
 COLORS = ((94, 214, 178), (255, 184, 77), (120, 170, 255))
 WHITE, DARK = (255, 255, 255), (17, 22, 29)
 
 
-def _camera(name: str, width: int, height: int, fov: float) -> str:
+def _camera(name: str, width: int, height: int, fov: float, near: float = 0.05) -> str:
     return (
         f"<model name='{name}'><static>true</static><pose>0 0 -5 0 0 0</pose><link name='l'>"
         f"<sensor name='c' type='camera'><topic>{name}</topic><update_rate>20</update_rate>"
         f"<always_on>1</always_on><camera><horizontal_fov>{fov}</horizontal_fov><image>"
-        f"<width>{width}</width><height>{height}</height></image><clip><near>0.05</near>"
+        f"<width>{width}</width><height>{height}</height></image><clip><near>{near}</near>"
         "<far>40</far></clip></camera></sensor></link></model>"
     )
 
@@ -58,7 +60,9 @@ def replay_world(world: str) -> str:
     robot = re.sub(r"<plugin.*?</plugin>", "", robot, flags=re.S)
     robot = re.sub(r"<sensor.*?</sensor>", "", robot, flags=re.S)
     robot = robot.replace("</world>", "").replace("</sdf>", "")
-    cameras = _camera("chase", 2 * WIDTH, 2 * HEIGHT, CHASE_FOV) + _camera("front", 256, 256, 1.9)
+    cameras = _camera("chase", 2 * WIDTH, 2 * HEIGHT, CHASE_FOV, CHASE_NEAR) + _camera(
+        "front", 256, 256, 1.9
+    )
     cameras += _camera("map", 2 * MAP_SIZE, 2 * MAP_SIZE, MAP_FOV)
     return f'{head}<model name="robot"><static>true</static>{robot}{cameras}</world></sdf>'
 
@@ -190,22 +194,20 @@ def on_map(points: np.ndarray, size: int) -> np.ndarray:
     )
 
 
-def draw_map(
-    base: Image.Image, runs: list[dict[str, Any]], size: int, until: float | None = None
-) -> Image.Image:
+def draw_map(base: Image.Image, legs: list[dict[str, Any]], size: int, now: float) -> Image.Image:
     image = base.resize((2 * size, 2 * size), Image.Resampling.LANCZOS)
     draw = ImageDraw.Draw(image)
     width = max(4, size // 45)
-    for index, run in enumerate(runs):
-        path = run["path"]
-        if until is not None and index == len(runs) - 1:
-            path = path[path[:, 0] <= until]
+    for leg in legs:
+        path = leg["path"][leg["path"][:, 0] <= now]
+        if len(path) == 0:
+            break
         pixels = on_map(path[:, 1:3], 2 * size)
-        draw_line(image, pixels, run["color"], width)
+        draw_line(image, pixels, leg["color"], width)
         x, y = pixels[-1]
         r = width * 1.7
         circle = (x - r, y - r, x + r, y + r)
-        draw.ellipse(circle, fill=run["color"], outline=WHITE, width=width // 2)
+        draw.ellipse(circle, fill=leg["color"], outline=WHITE, width=width // 2)
     return image.resize((size, size), Image.Resampling.LANCZOS)
 
 
@@ -217,108 +219,154 @@ def paste_card(frame: Image.Image, card: Image.Image, xy: tuple[int, int], label
     draw.text((x + 2, y + card.height + 3), label, font=font(11, False), fill=(200, 206, 214))
 
 
-def draw_check(card: Image.Image, run: dict[str, Any], now: float) -> None:
+def latest(items: list[dict[str, Any]], now: float) -> dict[str, Any] | None:
+    return max((i for i in items if i["time"] <= now), key=lambda i: i["time"], default=None)
+
+
+def draw_check(card: Image.Image, leg: dict[str, Any], now: float) -> None:
     """The latest box and distance of vla_arrival_node, on the camera image."""
 
-    checks = [c for c in run["checks"] if c["time"] <= now]
-    if not checks or checks[-1]["score"] < 0.1 or checks[-1]["distance_m"] is None:
+    check = latest(leg["checks"], now)
+    if check is None or not check["seen"]:
         return
     draw = ImageDraw.Draw(card)
-    left, top, right, bottom = (min(max(v, 0.0), 1.0) * (card.width - 1) for v in checks[-1]["box"])
-    draw.rectangle((left, top, right, bottom), outline=run["color"], width=2)
-    text = "arrived" if checks[-1]["phase"] == "arrived" else f"{checks[-1]['distance_m']:.1f} m"
-    draw.rectangle(
-        (0, card.height - 19, 8 + draw.textlength(text, font=font(13)), card.height), DARK
-    )
-    draw.text((4, card.height - 18), text, font=font(13), fill=run["color"])
+    left, top, right, bottom = (min(max(v, 0.0), 1.0) * (card.width - 1) for v in check["box"])
+    draw.rectangle((left, top, right, bottom), outline=leg["color"], width=2)
+    text = f"{check['distance_m']:.1f} m"
+    width = 8 + draw.textlength(text, font=font(13))
+    draw.rectangle((0, card.height - 19, width, card.height), DARK)
+    draw.text((4, card.height - 18), text, font=font(13), fill=leg["color"])
 
 
-def load(path: Path, color: tuple[int, int, int]) -> dict[str, Any]:
+def load(path: Path) -> list[dict[str, Any]]:
+    """One leg for each goal."""
+
     run: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    if not run["stopped"]:
-        raise SystemExit(f"{path} did not stop at the goal; choose another run")
-    run["path"], run["color"] = np.array(run["path"]), color
-    # From the first action until the robot stands still.
-    moving = np.abs(np.diff(run["path"][:, 1:], axis=0)).sum(1) > 1e-4
-    last = int(np.flatnonzero(moving)[-1]) + 2
-    begin = run["plans"][0][0]
-    keep = run["path"][:last]
-    run["path"] = keep[keep[:, 0] >= begin]
-    return run
+    if run["arrived"] < len(run["goals"]):
+        raise SystemExit(f"{path} did not reach every goal; choose another run")
+    if len(run["goals"]) > len(COLORS):
+        raise SystemExit(f"at most {len(COLORS)} goals")
+    poses = np.array(run["path"])
+    # Until the robot stands still.
+    moving = np.abs(np.diff(poses[:, 1:], axis=0)).sum(1) > 1e-4
+    poses = poses[: int(np.flatnonzero(moving)[-1]) + 2]
+    tasks = list(dict.fromkeys(state["task_id"] for state in run["states"]))
+    starts = [next(s["time"] for s in run["states"] if s["task_id"] == task) for task in tasks]
+    # Loading the models takes a while; start with the first check.
+    starts[0] = run["checks"][0]["time"]
+    ends = [*starts[1:], poses[-1, 0] + 1e-6]
+    legs = []
+    for goal, color, start, end in zip(run["goals"], COLORS, starts, ends, strict=False):
+
+        def within(time: float, start: float = start, end: float = end) -> bool:
+            return start <= time < end
+
+        legs.append(
+            {
+                "goal": goal,
+                "color": color,
+                "end": end,
+                "path": poses[(poses[:, 0] >= start) & (poses[:, 0] <= end)],
+                "plans": [{"time": t, "waypoints": w} for t, w in run["plans"] if within(t)],
+                "checks": [c for c in run["checks"] if within(c["time"]) and c["goal"] == goal],
+                "states": [s for s in run["states"] if within(s["time"]) and s["goal"] == goal],
+            }
+        )
+    return legs
 
 
-def frames(gazebo: Gazebo, runs: list[dict[str, Any]]) -> Any:
+def draw_plan(
+    image: Image.Image, leg: dict[str, Any], now: float, eye: np.ndarray, robot: np.ndarray
+) -> None:
+    plan = latest(leg["plans"], now)
+    if plan is None or now - plan["time"] > 1.0:
+        return
+    path = leg["path"]
+    x, y, yaw = (np.interp(plan["time"], path[:, 0], path[:, i]) for i in (1, 2, 3))
+    c, s = np.cos(yaw), np.sin(yaw)
+    # The last waypoint is noisy.
+    floor = np.array(plan["waypoints"][:7]) @ np.array([[c, s], [-s, c]]) + (x, y)
+    ahead = (floor - robot[:2]) @ (np.cos(robot[2]), np.sin(robot[2])) > 0.2
+    points = np.column_stack([floor[ahead], np.full(ahead.sum(), 0.01)])
+    draw_line(image, project(points, eye, CHASE[2], 0.0), leg["color"], 9)
+
+
+def draw_goals(frame: Image.Image, legs: list[dict[str, Any]], number: int, now: float) -> None:
+    """The list of goals, and what the robot is doing about the present one."""
+
+    draw = ImageDraw.Draw(frame)
+    state = latest(legs[number]["states"], now)
+    done = state is not None and state["state"] == "arrived"
+    draw.rounded_rectangle((16, 16, 262, 28 + 34 * len(legs) + 24), 8, fill=DARK)
+    for index, leg in enumerate(legs):
+        y = 26 + 34 * index + (24 if index > number else 0)
+        color = leg["color"] if index <= number else (110, 118, 130)
+        draw.text((28, y), f"{index + 1}. {leg['goal']}", font=font(20), fill=color)
+        if index < number or (index == number and done):
+            draw.line([(236, y + 13), (242, y + 19), (252, y + 6)], fill=color, width=4)
+    text = "arrived" if done else CAPTIONS[state["state"]] if state else CAPTIONS["looking"]
+    draw.text((52, 26 + 34 * number + 28), text, font=font(14, False), fill=WHITE)
+
+
+def frames(gazebo: Gazebo, legs: list[dict[str, Any]], limit: int | None) -> Any:
     gazebo.place("map", (*MAP_CENTER, MAP_HEIGHT), np.pi / 2, 0.0)
     gazebo.place("robot", (0.0, 0.0, -5.0), 0.0, 0.0)
     (base,) = gazebo.render("map")
     gazebo.place("map", (0.0, 0.0, -8.0), 0.0, 0.0)
-    for number, run in enumerate(runs):
-        path = run["path"]
-        yaw_follow = path[0, 3]
-        times = np.arange(path[0, 0], path[-1, 0], SPEED / FPS)
-        for index, now in enumerate([times[0]] * 6 + list(times) + [times[-1]] * 6):
-            x, y, yaw = (np.interp(now, path[:, 0], path[:, i]) for i in (1, 2, 3))
-            yaw_follow += 0.12 * (yaw - yaw_follow)
-            back, height, pitch = CHASE
-            eye = np.array([x - back * np.cos(yaw_follow), y - back * np.sin(yaw_follow), height])
-            gazebo.place("robot", (x, y, 0.0), 0.0, yaw)
-            gazebo.place("chase", tuple(eye), pitch, yaw_follow)
-            front = (x + 0.09 * np.cos(yaw), y + 0.09 * np.sin(yaw), CAMERA_HEIGHT)
-            gazebo.place("front", front, 0.0, yaw)
-            chase, camera = gazebo.render("chase", "front")
-
-            plan_at, plan = max((p for p in run["plans"] if p[0] <= now), key=lambda p: p[0])
-            if len(times) + 6 > index and plan:
-                px, py, pyaw = (np.interp(plan_at, path[:, 0], path[:, i]) for i in (1, 2, 3))
-                local = np.array(plan[:7])  # the last one is noisy
-                c, s = np.cos(pyaw), np.sin(pyaw)
-                floor = local @ np.array([[c, s], [-s, c]]) + (px, py)
-                ahead = (floor - (x, y)) @ (np.cos(yaw), np.sin(yaw)) > 0.2
-                points = np.column_stack([floor[ahead], np.full(ahead.sum(), 0.01)])
-                draw_line(chase, project(points, eye, pitch, yaw_follow), run["color"], 9)
-            frame = chase.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
-            draw = ImageDraw.Draw(frame)
-            text = f"\u201c{run['instruction']}\u201d"
-            length = draw.textlength(text, font=font(26))
-            draw.rounded_rectangle((16, 16, 40 + length, 62), 8, fill=DARK)
-            draw.text((28, 24), text, font=font(26), fill=run["color"])
-            card = camera.resize((132, 132), Image.Resampling.LANCZOS)
-            draw_check(card, run, now)
-            paste_card(frame, card, (WIDTH - 148, 16), "what the model sees")
-            overview = draw_map(base, runs[: number + 1], 180, now)
-            paste_card(frame, overview, (WIDTH - 196, HEIGHT - 218), "same start every time")
-            yield frame
+    path = np.concatenate([leg["path"] for leg in legs])
+    times = np.arange(path[0, 0], path[-1, 0], SPEED / FPS)
+    if limit:
+        times = times[:: max(1, len(times) // limit)]
+    for now in times:
+        number = next(i for i, leg in enumerate(legs) if now < leg["end"])
+        leg = legs[number]
+        x, y, yaw = (np.interp(now, path[:, 0], path[:, i]) for i in (1, 2, 3))
+        back, height, pitch = CHASE
+        eye = np.array([x - back, y, height])
+        gazebo.place("robot", (x, y, 0.0), 0.0, yaw)
+        gazebo.place("chase", tuple(eye), pitch, 0.0)
+        front = (x + 0.09 * np.cos(yaw), y + 0.09 * np.sin(yaw), CAMERA_HEIGHT)
+        gazebo.place("front", front, 0.0, yaw)
+        chase, camera = gazebo.render("chase", "front")
+        draw_plan(chase, leg, now, eye, np.array([x, y, yaw]))
+        frame = chase.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
+        draw_goals(frame, legs, number, now)
+        card = camera.resize((180, 180), Image.Resampling.LANCZOS)
+        draw_check(card, leg, now)
+        paste_card(frame, card, (WIDTH - 196, 16), "what the models see")
+        overview = draw_map(base, legs, 180, now)
+        paste_card(frame, overview, (WIDTH - 196, HEIGHT - 212), "path (the robot has no map)")
+        yield frame
     final = Image.new("RGB", (WIDTH, HEIGHT), DARK)
-    final.paste(draw_map(base, runs, HEIGHT - 32), (WIDTH - HEIGHT + 16, 16))
+    final.paste(draw_map(base, legs, HEIGHT - 32, path[-1, 0]), (WIDTH - HEIGHT + 16, 16))
     draw = ImageDraw.Draw(final)
-    draw.text((28, 60), "One start,", font=font(28), fill=WHITE)
-    draw.text((28, 98), f"{len(runs)} instructions", font=font(28), fill=WHITE)
-    for index, run in enumerate(runs):
-        text = f"\u201c{run['instruction']}\u201d"
-        draw.text((28, 168 + 38 * index), text, font=font(22), fill=run["color"])
+    draw.text((28, 60), "One drive,", font=font(28), fill=WHITE)
+    draw.text((28, 98), f"{len(legs)} goals", font=font(28), fill=WHITE)
+    for index, leg in enumerate(legs):
+        text = f"{index + 1}. {leg['goal']}"
+        draw.text((28, 168 + 38 * index), text, font=font(22), fill=leg["color"])
     small = font(14, False)
-    draw.text((28, HEIGHT - 86), "OmniVLA-edge on a CPU, in real time", font=small, fill=WHITE)
-    draw.text((28, HEIGHT - 62), "through ROS 2 and Gazebo", font=small, fill=WHITE)
+    draw.text((28, HEIGHT - 86), "OmniVLA-edge and OWL-ViT on a CPU,", font=small, fill=WHITE)
+    draw.text((28, HEIGHT - 62), "in real time through ROS 2 and Gazebo", font=small, fill=WHITE)
     for _ in range(int(3 * FPS)):
         yield final
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("runs", type=Path, nargs="+")
+    parser.add_argument("run", type=Path)
     parser.add_argument("--house", type=Path, default=Path("models/small_house_world"))
     parser.add_argument("--output", type=Path, default=Path("house_navigation.webp"))
     parser.add_argument("--quality", type=int, default=72)
+    parser.add_argument("--frames", type=int, help="only about this many, for a quick look")
     args = parser.parse_args()
-    if len(args.runs) > len(COLORS):
-        parser.error(f"at most {len(COLORS)} runs")
-    runs = [load(path, color) for path, color in zip(args.runs, COLORS, strict=False)]
+    legs = load(args.run)
     with tempfile.TemporaryDirectory() as directory:
         world = Path(directory) / "replay.sdf"
         world.write_text(replay_world((args.house / "house.sdf").read_text(encoding="utf-8")))
         gazebo = Gazebo(world, args.house / "models")
         try:
-            images = list(frames(gazebo, runs))
+            images = list(frames(gazebo, legs, args.frames))
         finally:
             gazebo.close()
     images[0].save(

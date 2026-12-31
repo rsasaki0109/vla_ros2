@@ -1,0 +1,82 @@
+from __future__ import annotations
+
+import pytest
+
+from vla_ros2.goal_search import GoalSearch, GoalSearchConfig
+
+
+def _check(search: GoalSearch, now: float, what: str) -> None:
+    search.on_check(
+        now, seen=what in {"far", "near"}, near=what == "near", arrived=what == "arrived"
+    )
+
+
+def _run(search: GoalSearch, checks: str) -> list[str]:
+    states = []
+    for now, what in enumerate(checks.split()):
+        _check(search, float(now), what)
+        states.append(search.state)
+    return states
+
+
+def test_drives_at_once_when_the_goal_is_in_view() -> None:
+    search = GoalSearch()
+    assert _run(search, "far far") == ["looking", "driving"]
+    assert not search.turn(1.0)
+
+
+def test_looks_first_then_turns_until_the_goal_is_seen_twice() -> None:
+    search = GoalSearch()
+    states = _run(search, "none none none far none none far far near arrived")
+    assert states == [
+        "looking",
+        "turning",
+        "turning",
+        "looking",  # stands still to look again
+        "looking",
+        "turning",
+        "looking",
+        "driving",
+        "driving",
+        "arrived",
+    ]
+
+
+def test_something_near_is_not_the_new_goal() -> None:
+    assert _run(GoalSearch(), "near near near") == ["looking", "turning", "turning"]
+
+
+def test_searches_again_after_losing_the_goal() -> None:
+    search = GoalSearch(GoalSearchConfig(lost_sec=3.0))
+    _run(search, "far far")
+    for now in (2.0, 3.0, 4.0):
+        _check(search, now, "none")
+        assert search.state == "driving"
+    _check(search, 4.5, "none")
+    assert search.state == "looking"
+    _check(search, 5.0, "none")
+    _check(search, 5.5, "none")
+    assert search.turn(5.5)
+
+
+def test_does_not_turn_without_fresh_checks() -> None:
+    search = GoalSearch(GoalSearchConfig(stale_check_sec=2.0))
+    assert not search.turn(0.0)
+    _run(search, "none none")
+    assert search.turn(2.0)
+    assert not search.turn(3.5)
+
+
+def test_stays_arrived_until_the_next_goal() -> None:
+    search = GoalSearch()
+    _run(search, "arrived none none none")
+    assert search.state == "arrived"
+    search.reset()
+    assert search.state == "looking"
+
+
+def test_rejects_impossible_settings() -> None:
+    with pytest.raises(ValueError, match="look_first"):
+        GoalSearchConfig(look_first=0)
+    with pytest.raises(ValueError, match="lost_sec"):
+        GoalSearchConfig(lost_sec=0.0)
