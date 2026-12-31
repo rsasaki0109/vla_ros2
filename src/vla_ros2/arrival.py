@@ -1,0 +1,140 @@
+"""Tell when a mobile robot has arrived at the object that its instruction names.
+
+An open-vocabulary detector (OWL-ViT, https://huggingface.co/google/owlvit-base-patch32) finds the
+object in the forward camera. Where the bottom of its box meets the floor gives the distance, so the
+camera must look straight ahead at a known height, and the object must stand on a flat floor.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+
+from vla_ros2.core.errors import MissingDependencyError
+
+MODEL_ID = "google/owlvit-base-patch32"
+REVISION = "cbc355fb364588351c5d51c7f74465e8e7ec6f72"
+
+Box = tuple[float, float, float, float]  # left, top, right, bottom as fractions of the image
+
+
+@dataclass(frozen=True)
+class Detection:
+    score: float
+    box: Box
+
+
+@dataclass(frozen=True)
+class FloorCamera:
+    """A camera that looks straight ahead over a flat floor, with square pixels."""
+
+    height_m: float
+    horizontal_fov_rad: float
+
+    def __post_init__(self) -> None:
+        if self.height_m <= 0 or not 0 < self.horizontal_fov_rad < math.pi:
+            raise ValueError("height_m must be positive and horizontal_fov_rad between 0 and pi")
+
+    def distance(self, box: Box, width: int, height: int) -> float:
+        """Metres along the floor to the bottom of ``box``; infinite at or above the horizon."""
+
+        focal = width / 2 / math.tan(self.horizontal_fov_rad / 2)
+        below_horizon = (box[3] - 0.5) * height
+        if below_horizon <= 0:
+            return math.inf
+        ahead = self.height_m * focal / below_horizon
+        aside = ahead * ((box[0] + box[2]) / 2 - 0.5) * width / focal
+        return math.hypot(ahead, aside)
+
+
+@dataclass(frozen=True)
+class ArrivalConfig:
+    near_m: float = 1.5  # to the front of the object; the robot needs two checks inside this
+    # A box that reaches this close is cut off by the image or is the floor itself.
+    min_m: float = 0.5
+    min_score: float = 0.15
+    required_consecutive: int = 2
+
+    def __post_init__(self) -> None:
+        if not 0 <= self.min_m < self.near_m or self.required_consecutive < 1:
+            raise ValueError("need 0 <= min_m < near_m and required_consecutive >= 1")
+
+
+class ArrivalJudge:
+    """Turns detections into ``searching`` -> ``approaching`` -> ``arrived``.
+
+    A robot arrives by coming near: something that is already near when the instruction comes does
+    not count. Often that is the previous goal, taken for the new one.
+    """
+
+    def __init__(self, config: ArrivalConfig | None = None) -> None:
+        self.config = config or ArrivalConfig()
+        self.reset()
+
+    def reset(self) -> None:
+        self.phase = "searching"
+        self.consecutive = 0
+
+    @property
+    def arrived(self) -> bool:
+        return self.phase == "arrived"
+
+    def update(self, score: float, distance_m: float) -> bool:
+        """Add one check; returns whether this one says that the object is near."""
+
+        seen = score >= self.config.min_score and distance_m >= self.config.min_m
+        near = seen and distance_m < self.config.near_m
+        if self.arrived:
+            return near
+        if seen and not near:
+            self.phase = "approaching"
+        self.consecutive = self.consecutive + 1 if near and self.phase == "approaching" else 0
+        if self.consecutive >= self.config.required_consecutive:
+            self.phase = "arrived"
+        return near
+
+
+class OwlVitDetector:
+    """The best box for a short description, on a CPU in about half a second."""
+
+    model_id = MODEL_ID
+
+    def __init__(self, *, device: str = "cpu", num_threads: int | None = None) -> None:
+        try:
+            import torch
+            from PIL import Image
+            from transformers import OwlViTForObjectDetection, OwlViTProcessor
+        except ImportError as exc:
+            msg = (
+                "Arrival detection requires torch and transformers. "
+                'Install them with: pip install "vla_ros2[omnivla]"'
+            )
+            raise MissingDependencyError(msg) from exc
+        if num_threads is not None:
+            torch.set_num_threads(num_threads)
+        self._torch = torch
+        self._image_cls = Image
+        self.device = device
+        self._processor = OwlViTProcessor.from_pretrained(MODEL_ID, revision=REVISION)
+        model = OwlViTForObjectDetection.from_pretrained(MODEL_ID, revision=REVISION)
+        self._model = model.eval().to(device)
+
+    def detect(self, image: NDArray[np.uint8], description: str) -> Detection:
+        texts: Sequence[Sequence[str]] = [[f"a photo of a {description}"]]
+        inputs: Any = self._processor(
+            images=self._image_cls.fromarray(image),
+            text=texts,
+            truncation=True,
+            return_tensors="pt",
+        ).to(self.device)
+        with self._torch.inference_mode():
+            output = self._model(**inputs)
+        scores = output.logits[0, :, 0].sigmoid()
+        best = int(scores.argmax())
+        x, y, w, h = (float(v) for v in output.pred_boxes[0, best])
+        return Detection(float(scores[best]), (x - w / 2, y - h / 2, x + w / 2, y + h / 2))

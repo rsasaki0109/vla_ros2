@@ -5,11 +5,11 @@
 #   ./scripts/run_navigation_demo.sh                  # "refrigerator"
 #   ./scripts/run_navigation_demo.sh "blue chair"     # same start, another goal
 #   ./scripts/run_navigation_demo.sh "wooden door"
-#   ./scripts/run_navigation_demo.sh "sofa" --goal 0.3 -1.9
+#   ./scripts/run_navigation_demo.sh "sofa"          # anything the robot can see from its start
 #
 # Options are those of scripts/navigate_house.py. The first run installs into .venv-navigation and
-# downloads the model (0.4 GB and CLIP, 0.6 GB) and the house (0.2 GB) into models/; later runs start
-# directly.
+# downloads the models (1.6 GB, into the Hugging Face cache) and the house (0.2 GB, into models/); later
+# runs start directly.
 #
 # Environment:
 #   START="X Y YAW"  where the robot starts (default: "3.0 -2.0 -0.1", beside the living room)
@@ -167,8 +167,10 @@ start node "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_runtime_node" \
   --ros-args --params-file "${CONFIG}"
 start controller "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_controller_bridge_node" \
   --ros-args --params-file "${CONFIG}"
+start arrival "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_arrival_node" \
+  --ros-args --params-file "${CONFIG}"
 
-log "loading the model (the first time also downloading it, 1 GB); then the robot drives, about 20 s"
+log "loading the models (the first time also downloading them, 1.6 GB); then the robot drives, about 20 s"
 python "${ROOT}/scripts/navigate_house.py" "$@" >"${LOGS}/navigator.log" 2>&1 &
 navigator=$!
 while kill -0 "${navigator}" 2>/dev/null; do
@@ -183,6 +185,6 @@ wait "${navigator}" || {
 result="$(grep '^{"instruction"' "${LOGS}/navigator.log" | tail -n 1)"
 printf '%s\n' "${result}"
 case "${result}" in
-  *'"arrived": true'*) log "the robot arrived" ;;
+  *'"stopped": true'*) log "the robot saw that it had arrived, and stopped" ;;
   *) log "the robot did not arrive; that happens, so try again or another goal" ;;
 esac

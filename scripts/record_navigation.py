@@ -217,10 +217,26 @@ def paste_card(frame: Image.Image, card: Image.Image, xy: tuple[int, int], label
     draw.text((x + 2, y + card.height + 3), label, font=font(11, False), fill=(200, 206, 214))
 
 
+def draw_check(card: Image.Image, run: dict[str, Any], now: float) -> None:
+    """The latest box and distance of vla_arrival_node, on the camera image."""
+
+    checks = [c for c in run["checks"] if c["time"] <= now]
+    if not checks or checks[-1]["score"] < 0.1 or checks[-1]["distance_m"] is None:
+        return
+    draw = ImageDraw.Draw(card)
+    left, top, right, bottom = (min(max(v, 0.0), 1.0) * (card.width - 1) for v in checks[-1]["box"])
+    draw.rectangle((left, top, right, bottom), outline=run["color"], width=2)
+    text = "arrived" if checks[-1]["phase"] == "arrived" else f"{checks[-1]['distance_m']:.1f} m"
+    draw.rectangle(
+        (0, card.height - 19, 8 + draw.textlength(text, font=font(13)), card.height), DARK
+    )
+    draw.text((4, card.height - 18), text, font=font(13), fill=run["color"])
+
+
 def load(path: Path, color: tuple[int, int, int]) -> dict[str, Any]:
     run: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    if not run["arrived"]:
-        raise SystemExit(f"{path} did not arrive; choose another run")
+    if not run["stopped"]:
+        raise SystemExit(f"{path} did not stop at the goal; choose another run")
     run["path"], run["color"] = np.array(run["path"]), color
     # From the first action until the robot stands still.
     moving = np.abs(np.diff(run["path"][:, 1:], axis=0)).sum(1) > 1e-4
@@ -267,6 +283,7 @@ def frames(gazebo: Gazebo, runs: list[dict[str, Any]]) -> Any:
             draw.rounded_rectangle((16, 16, 40 + length, 62), 8, fill=DARK)
             draw.text((28, 24), text, font=font(26), fill=run["color"])
             card = camera.resize((132, 132), Image.Resampling.LANCZOS)
+            draw_check(card, run, now)
             paste_card(frame, card, (WIDTH - 148, 16), "what the model sees")
             overview = draw_map(base, runs[: number + 1], 180, now)
             paste_card(frame, overview, (WIDTH - 196, HEIGHT - 218), "same start every time")

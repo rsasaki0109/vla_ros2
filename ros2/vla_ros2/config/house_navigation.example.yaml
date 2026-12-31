@@ -19,9 +19,20 @@ vla_runtime_node:
     # The model expects images 1/3 s apart. An inference starts on one tick and its action is
     # published on the next, so 6 Hz gives 3 actions per second if one takes less than 1/6 s.
     control_hz: 6.0
-    # No new instruction for this long stops the robot: the model itself never stops.
+    # The demo stops sending the instruction when vla_arrival_node reports the arrival. No new
+    # instruction for this long then stops the robot: the model itself never stops.
     stale_instruction_timeout_sec: 0.6
     stale_image_timeout_sec: 1.0
+vla_arrival_node:
+  ros__parameters:
+    image_topic: /house/camera
+    instruction_topic: /house/instruction
+    task_status_topic: /house/task_status
+    camera_height_m: 0.4
+    camera_horizontal_fov_rad: 1.9
+    near_m: 1.5
+    check_hz: 2.0
+    num_threads: 2
 vla_controller_bridge_node:
   ros__parameters:
     action_topic: /house/action
