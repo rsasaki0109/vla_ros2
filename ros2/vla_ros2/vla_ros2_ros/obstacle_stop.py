@@ -3,8 +3,11 @@
     vla_controller_bridge_node -> input_topic -> [this node + LaserScan] -> cmd_vel_topic -> robot
 
 It passes the Twist on, slower or with no linear part when something is in the way, and sends zero
-when the scans or the commands stop. This is an aid, not a certified safety function: a planar
-scanner sees only what crosses its plane, not a table top above it.
+when the scans or the commands stop. With ``odom_topic`` it also keeps further away from what moves,
+such as people, because it may come nearer while the robot brakes.
+
+This is an aid, not a certified safety function: a planar scanner sees only what crosses its plane,
+not a table top above it.
 """
 
 from __future__ import annotations
@@ -16,12 +19,21 @@ from typing import Any
 
 import numpy as np
 from geometry_msgs.msg import Twist
+from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String
 
-from vla_ros2.obstacle_stop import ObstacleStop, ObstacleStopConfig, Points, scan_points
+from vla_ros2.detour import PoseHistory
+from vla_ros2.obstacle_stop import (
+    MovingPoints,
+    ObstacleStop,
+    ObstacleStopConfig,
+    Points,
+    scan_points,
+)
+from vla_ros2_ros.converters import odometry_to_pose
 from vla_ros2_ros.qos import status_qos
 from vla_ros2_ros.spin import spin_node
 
@@ -37,6 +49,9 @@ class ObstacleStopNode(Node):
         self.declare_parameter("margin_m", 0.08)
         self.declare_parameter("deceleration", 0.5)
         self.declare_parameter("reaction_sec", 0.3)
+        # Odometry on the same clock as the scans. Without it (empty), everything counts as still.
+        self.declare_parameter("odom_topic", "")
+        self.declare_parameter("moving_speed", 1.0)
         # Where the scanner is on the robot: x, y (metres), yaw (radians).
         self.declare_parameter("scanner_pose", [0.0, 0.0, 0.0])
         # Nearer than this it sees the robot itself. 0: only the range_min of the scan.
@@ -54,6 +69,7 @@ class ObstacleStopNode(Node):
                 margin_m=float(value("margin_m")),
                 deceleration=float(value("deceleration")),
                 reaction_sec=float(value("reaction_sec")),
+                moving_speed=float(value("moving_speed")),
             )
         )
         x, y, yaw = (float(v) for v in value("scanner_pose"))
@@ -62,6 +78,9 @@ class ObstacleStopNode(Node):
         self._scan_timeout = float(value("scan_timeout_sec"))
         self._command_timeout = float(value("command_timeout_sec"))
 
+        self._poses = PoseHistory()
+        self._finder = MovingPoints()
+        self._moving: Points | None = None  # None: unknown
         self._points: Points | None = None
         self._seen = (0.0, 0.0)  # first and last angle of the scan, on the robot
         self._scan_at = 0.0
@@ -72,6 +91,13 @@ class ObstacleStopNode(Node):
         self.create_subscription(
             LaserScan, str(value("scan_topic")), self._scan_cb, qos_profile_sensor_data
         )
+        if str(value("odom_topic")):
+            self.create_subscription(
+                Odometry,
+                str(value("odom_topic")),
+                lambda msg: self._poses.add(odometry_to_pose(msg)),
+                qos_profile_sensor_data,
+            )
         self.create_subscription(Twist, str(value("input_topic")), self._command_cb, 10)
         self._cmd_vel_pub = self.create_publisher(Twist, str(value("cmd_vel_topic")), 10)
         self._status_pub = self.create_publisher(String, str(value("status_topic")), status_qos(10))
@@ -91,9 +117,27 @@ class ObstacleStopNode(Node):
             msg.range_max,
             self._mount,
         )
+        self._moving = self._find_moving(msg, ranges, self._points)
         ends = (msg.angle_min, msg.angle_min + msg.angle_increment * (len(ranges) - 1))
         self._seen = (min(ends) + self._mount[2], max(ends) + self._mount[2])
         self._scan_at = monotonic()
+
+    def _find_moving(self, msg: LaserScan, ranges: np.ndarray, points: Points) -> Points | None:
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        pose = self._poses.at(stamp)
+        if pose is None:
+            return None
+        at, turned = complex(pose.x, pose.y), np.exp(1j * pose.yaw)
+        scanner = at + complex(*self._mount[:2]) * turned
+        moving = self._finder.update(
+            stamp,
+            ranges,
+            msg.angle_min,
+            msg.angle_increment,
+            (scanner.real, scanner.imag, pose.yaw + self._mount[2]),
+            points * turned + at,
+        )
+        return points[moving]
 
     def _command_cb(self, msg: Twist) -> None:
         self._command = msg
@@ -121,7 +165,7 @@ class ObstacleStopNode(Node):
             self._cmd_vel_pub.publish(out)
             self._report("not_in_view", math.inf)
             return
-        limited = self._stop.limit(self._points, x, y, yaw_rate)
+        limited = self._stop.limit(self._points, x, y, yaw_rate, self._moving)
         out.linear.x, out.linear.y = limited.linear_x, limited.linear_y
         self._cmd_vel_pub.publish(out)
         left = math.hypot(limited.linear_x, limited.linear_y)
@@ -143,7 +187,12 @@ class ObstacleStopNode(Node):
             else:
                 log.info(text)
             self._state = state
-        status = {"state": state, "free_m": None if math.isinf(free_m) else round(free_m, 2)}
+        status = {
+            "state": state,
+            "free_m": None if math.isinf(free_m) else round(free_m, 2),
+            # How many scan points move; null without odometry.
+            "moving_points": None if self._moving is None else len(self._moving),
+        }
         self._status_pub.publish(String(data=json.dumps(status)))
 
 

@@ -121,6 +121,30 @@ ros2 run vla_ros2 vla_obstacle_stop_node --ros-args \
   the robot. It does not drive in a direction that the scanner does not cover.
 - It only stops. `vla_detour_node` drives around things.
 
+### People and other moving things
+
+With `odom_topic`, the node also finds what moves: three scan points or more, side by side, where an earlier
+scan saw through. While the robot brakes, that may come nearer in any direction at `moving_speed` (1 m/s), so
+the robot slows down and stops earlier for it. Once it has stood still for 0.7 s it counts as a still obstacle.
+
+A cylinder of 0.4 m that does not give way came at the simulated robot 36 times: from the front, at an angle and
+from the side, at 0.3 to 1.5 m/s, with the robot at 0.3 and 0.5 m/s.
+
+| | without `odom_topic` | with it |
+|---|---|---|
+| Robot drove into it | 29 | 0 |
+| It walked into the standing robot | 6 | 25 |
+| No contact | 1 | 11 |
+
+With such a cylinder walking up and down across its way through the house, the robot reached all three goals in
+5 of 5 drives, and `vla_detour_node` never mistook it for something to drive around.
+
+- **The robot does not step aside.** It stands still, and the other has to go around it. Something faster that
+  comes from behind can still run into it on the way.
+- It has to see the other in time. What steps out from behind a corner right in front of it is too near already,
+  and it does not find what is thinner than three beams.
+- The odometry and the scans need time stamps from the same clock.
+
 ## Driving around obstacles
 
 OmniVLA-edge heads for its goal and does not plan a way around something. When `vla_obstacle_stop_node` has
@@ -128,7 +152,8 @@ stopped the robot and it is still in the same place 4 s later, `vla_detour_node`
 [Nav2](https://docs.nav2.org) take over. The goal is then a position instead of a description: where
 `vla_arrival_node` last saw the object, from its distance and direction and the odometry. The median error of
 that was 0.1 to 0.4 m. The robot drives back a little to have room to turn, Nav2 drives around the obstacle,
-and at the goal, or when Nav2 fails three times, the policy has the robot again.
+and at the goal, or when Nav2 fails three times, the policy has the robot again. After each failure the robot
+backs up further.
 
 Nav2 needs no map here: it plans with what the laser scanner has seen so far. Its six processes together took
 about a fifth of a CPU core.

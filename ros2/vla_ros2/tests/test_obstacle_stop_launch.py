@@ -16,6 +16,7 @@ import rclpy
 from geometry_msgs.msg import Twist
 from launch.actions import SetEnvironmentVariable
 from launch_ros.actions import Node
+from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String
@@ -33,7 +34,9 @@ def generate_test_description() -> launch.LaunchDescription:
             Node(
                 package="vla_ros2",
                 executable="vla_obstacle_stop_node",
-                parameters=[{"robot_radius_m": 0.2, "scan_timeout_sec": 0.4}],
+                parameters=[
+                    {"robot_radius_m": 0.2, "scan_timeout_sec": 0.4, "odom_topic": "/odom"}
+                ],
             ),
             launch_testing.actions.ReadyToTest(),
         ]
@@ -46,19 +49,26 @@ class TestObstacleStop(unittest.TestCase):
         self.node = rclpy.create_node("obstacle_stop_test")
         self.out: list[Twist] = []
         self.states: list[str] = []
+        self.moving: list[int | None] = []
         self.node.create_subscription(Twist, "/cmd_vel", self.out.append, 10)
         self.node.create_subscription(
             String,
             "/vla/obstacle_stop",
-            lambda msg: self.states.append(json.loads(msg.data)["state"]),
+            self._status_cb,
             status_qos(10),
         )
         self.command_pub = self.node.create_publisher(Twist, "/cmd_vel_raw", 10)
+        self.odom_pub = self.node.create_publisher(Odometry, "/odom", 10)
         self.scan_pub = self.node.create_publisher(LaserScan, "/scan", qos_profile_sensor_data)
 
     def tearDown(self) -> None:
         self.node.destroy_node()
         rclpy.shutdown()
+
+    def _status_cb(self, msg: String) -> None:
+        status = json.loads(msg.data)
+        self.states.append(status["state"])
+        self.moving.append(status["moving_points"])
 
     def _until(
         self,
@@ -120,3 +130,28 @@ class TestObstacleStop(unittest.TestCase):
         self._until("clear", ahead=5.0)
         out = self._until("no_command", ahead=5.0, commands=False)
         self.assertEqual((out.linear.x, out.angular.z), (0.0, 0.0))
+
+    def test_keeps_further_away_from_what_moves(self) -> None:
+        self._until("clear", ahead=0.9)
+        self.assertIsNone(self.moving[-1])  # no odometry yet
+
+        command = Twist()
+        command.linear.x = 0.3
+        scan = LaserScan(range_min=0.1, range_max=8.0, angle_min=-math.pi)
+        scan.angle_increment = math.pi / 90
+        angles = [scan.angle_min + i * scan.angle_increment for i in range(181)]
+        self.states.clear()
+        start = time.monotonic()
+        # A wall comes to 0.9 m again and again, where a still one does not matter.
+        while time.monotonic() < start + 15 and "slowing" not in self.states:
+            ahead = 1.9 - (time.monotonic() - start) % 1.0
+            scan.ranges = [ahead / math.cos(a) if abs(a) < 0.5 else math.inf for a in angles]
+            odom = Odometry()
+            odom.pose.pose.orientation.w = 1.0
+            scan.header.stamp = odom.header.stamp = self.node.get_clock().now().to_msg()
+            self.odom_pub.publish(odom)
+            self.scan_pub.publish(scan)
+            self.command_pub.publish(command)
+            rclpy.spin_once(self.node, timeout_sec=0.05)
+        self.assertIn("slowing", self.states)
+        self.assertGreater(self.moving[-1], 0)

@@ -14,6 +14,8 @@ All notable changes to `vla_ros2` are documented here.
   If a full turn shows nothing, a less certain sight of the goal is enough.
 - `vla_obstacle_stop_node` limits a `Twist` with a laser scan, so that a mobile robot stops before it hits
   something. The navigation demo uses it.
+- `vla_obstacle_stop_node` stops earlier for what moves, such as people, when it has `odom_topic`. Its status
+  has `moving_points`.
 - `vla_arrival_node` can report that the robot was at its goal from the start, after a look all around. This
   needs `odom_topic`.
 - `vla_detour_node` lets Nav2 drive around an obstacle in front of which the policy is stuck, to where the
