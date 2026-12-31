@@ -51,6 +51,11 @@ class FloorCamera:
         aside = ahead * ((box[0] + box[2]) / 2 - 0.5) * width / focal
         return math.hypot(ahead, aside)
 
+    def bearing(self, box: Box) -> float:
+        """Radians to the middle of ``box``; positive to the left."""
+
+        return -math.atan((box[0] + box[2] - 1) * math.tan(self.horizontal_fov_rad / 2))
+
 
 @dataclass(frozen=True)
 class ArrivalConfig:

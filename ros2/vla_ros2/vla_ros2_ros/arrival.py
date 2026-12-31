@@ -69,7 +69,7 @@ class ArrivalNode(Node):
         self._status: VLATaskStatusMsg | None = None  # the arrival, for repeating it
         self._last_check_at = -math.inf
         self._period = 1.0 / max(1e-3, float(value("check_hz")))
-        self._pending: tuple[tuple[str, str], tuple[int, int], Future[Any]] | None = None
+        self._pending: tuple[tuple[str, str], tuple[int, int], float, Future[Any]] | None = None
         self._worker = ThreadPoolExecutor(max_workers=1)
 
         self.create_subscription(Image, str(value("image_topic")), self._image_cb, image_qos())
@@ -113,12 +113,12 @@ class ArrivalNode(Node):
 
     def _tick(self) -> None:
         if self._pending is not None:
-            goal, size, future = self._pending
+            goal, size, image_stamp, future = self._pending
             if not future.done():
                 return
             self._pending = None
             if goal == self._goal:  # otherwise it is about the previous goal
-                self._finish_check(size, future)
+                self._finish_check(size, image_stamp, future)
         now = monotonic()
         if self._status is not None:
             # Arrived: nothing left to detect, but a node that starts late should still learn it.
@@ -140,9 +140,15 @@ class ArrivalNode(Node):
             self.get_logger().warning(str(exc))
             return
         size = (image.shape[1], image.shape[0])
-        self._pending = (self._goal, size, self._worker.submit(self._detect, image, self._goal[0]))
+        stamp = self._image.header.stamp
+        self._pending = (
+            self._goal,
+            size,
+            stamp.sec + stamp.nanosec * 1e-9,
+            self._worker.submit(self._detect, image, self._goal[0]),
+        )
 
-    def _finish_check(self, size: tuple[int, int], future: Future[Any]) -> None:
+    def _finish_check(self, size: tuple[int, int], image_stamp: float, future: Future[Any]) -> None:
         try:
             detection, latency_ms = future.result()
         except Exception as exc:
@@ -169,6 +175,8 @@ class ArrivalNode(Node):
                 "seen": self._judge.seen,
                 "maybe": self._judge.maybe,
                 "distance_m": round(distance, 2) if math.isfinite(distance) else None,
+                "bearing_rad": round(self._camera.bearing(detection.box), 3),
+                "image_stamp": image_stamp,
                 "box": [round(v, 3) for v in detection.box],
             }
         )

@@ -41,7 +41,9 @@ class Watcher(Node):
             VLATaskStatus, f"{PREFIX}/task_status", self._check_cb, status_qos(10)
         )
         self.create_subscription(String, f"{PREFIX}/search_status", self._search_cb, status_qos(10))
+        self.create_subscription(String, f"{PREFIX}/detour", self._detour_cb, status_qos(10))
         self.status: VLAStatus | None = None
+        self.detours: list[dict[str, Any]] = []  # changes of vla_detour_node
         self.path: list[tuple[float, float, float, float]] = []  # sim time, x, y, yaw
         self.plans: list[tuple[float, list[list[float]]]] = []  # sim time, waypoints
         self.checks: list[dict[str, Any]] = []  # of vla_arrival_node
@@ -65,6 +67,11 @@ class Watcher(Node):
         state = json.loads(msg.data)
         if self.path and (not self.states or {**self.states[-1], **state} != self.states[-1]):
             self.states.append({"time": self.path[-1][0], **state})
+
+    def _detour_cb(self, msg: String) -> None:
+        state = json.loads(msg.data)
+        if self.path and (not self.detours or state["state"] != self.detours[-1]["state"]):
+            self.detours.append({"time": self.path[-1][0], **state})
 
     def _action_cb(self, msg: VLAAction) -> None:
         waypoints = json.loads(msg.metadata_json).get("waypoints_m")
@@ -121,6 +128,7 @@ def main() -> None:
             "distances_m": [
                 distance(goal, pose) for goal, pose in zip(args.goals, poses, strict=False)
             ],
+            "detours": sum(d["state"] == "detour" for d in node.detours),
             "driven_m": round(
                 sum(
                     hypot(b[1] - a[1], b[2] - a[2])
@@ -138,6 +146,7 @@ def main() -> None:
                 "plans": node.plans,
                 "checks": node.checks,
                 "states": node.states,
+                "detour_states": node.detours,
             }
             args.save.write_text(json.dumps({**result, **record}), encoding="utf-8")
     finally:

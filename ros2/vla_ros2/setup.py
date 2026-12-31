@@ -25,6 +25,7 @@ setup(
             "vla_action_replay_node = vla_ros2_ros.action_replay:main",
             "vla_arrival_node = vla_ros2_ros.arrival:main",
             "vla_bag_benchmark_node = vla_ros2_ros.bag_benchmark:main",
+            "vla_detour_node = vla_ros2_ros.detour:main",
             "vla_goal_search_node = vla_ros2_ros.goal_search:main",
             "vla_obstacle_stop_node = vla_ros2_ros.obstacle_stop:main",
             "vla_runtime_node = vla_ros2_ros.node:main",

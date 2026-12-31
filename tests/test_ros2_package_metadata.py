@@ -35,6 +35,7 @@ EXPECTED_ENTRY_POINTS = {
     "vla_smolvla_input_node": "vla_ros2_ros.smolvla_input:main",
     "vla_success_detector_node": "vla_ros2_ros.success_detector:main",
     "vla_arrival_node": "vla_ros2_ros.arrival:main",
+    "vla_detour_node": "vla_ros2_ros.detour:main",
     "vla_goal_search_node": "vla_ros2_ros.goal_search:main",
     "vla_obstacle_stop_node": "vla_ros2_ros.obstacle_stop:main",
     "vla_state_success_node": "vla_ros2_ros.state_success:main",
