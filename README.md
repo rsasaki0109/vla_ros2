@@ -10,13 +10,14 @@ ROS2-native on-robot runtime for Vision-Language-Action (VLA) models.
 topics, with one SmolVLA checkpoint for every task. Selected successful runs, sped up; the simulator
 runs slower than real time to match CPU inference.</sub>
 
-**Navigation** – one drive, three goals
+**Navigation** – one drive, three goals, and a box in the way
 
-![A simulated wheeled robot drives through a kitchen to a refrigerator, turns to find a blue chair, and then a wooden door](docs/assets/house_navigation.webp)
+![A simulated wheeled robot stops in front of a box, drives around it to a refrigerator, turns to find a blue chair, and then a wooden door](docs/assets/house_navigation.webp)
 
 <sub>The same node driving a wheeled robot in Gazebo with OmniVLA-edge: one camera, no map, real-time
 inference on a CPU. A second model finds each goal in the image, so the robot looks around for it and stops
-there. A real run, rendered again at twice the speed. [Try it](docs/navigation.md).</sub>
+there. A laser scanner stops it in front of the box, and Nav2 takes over to drive around it. A real run,
+rendered again at twice the speed. [Try it](docs/navigation.md).</sub>
 
 [![CI](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml/badge.svg)](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
