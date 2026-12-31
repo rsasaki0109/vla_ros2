@@ -18,6 +18,7 @@ from vla_ros2_msgs.msg import VLAAction
 from vla_ros2_ros.action_parse import (
     ParsedVLAAction,
     parse_action_fields,
+    parsed_twist_from_base_twist,
     parsed_twist_from_eef_delta,
 )
 from vla_ros2_ros.qos import action_qos
@@ -31,7 +32,7 @@ def _bool_param(value: object) -> bool:
 
 
 def _twist_msg_from_parsed(parsed: ParsedVLAAction) -> Twist | None:
-    twist = parsed_twist_from_eef_delta(parsed)
+    twist = parsed_twist_from_base_twist(parsed) or parsed_twist_from_eef_delta(parsed)
     if twist is None:
         return None
     msg = Twist()

@@ -244,6 +244,36 @@ _BUILTINS: dict[str, AdapterInfo] = {
             ),
         },
     ),
+    "omnivla-edge": AdapterInfo(
+        name="omnivla-edge",
+        target="vla_ros2.adapters.omnivla_edge:OmniVLAEdgeAdapter",
+        experimental=True,
+        description="OmniVLA-edge: drives a wheeled robot to what the instruction names.",
+        install_hint='pip install "vla_ros2[omnivla]"',
+        metadata={
+            "upstream_project": "OmniVLA",
+            "default_checkpoint": "NHirose/omnivla-edge",
+            "family": "navigation policy",
+            "compare_role": "language-conditioned navigation on a CPU",
+            "input_requirements": (
+                "one forward camera image",
+                "short description of the goal",
+            ),
+            "output": "forward velocity and yaw rate",
+            "action_space": "base_twist",
+            "action_shape": "(2,)",
+            "control_hz": "3",
+            "action_chunks": "no",
+            "proprioception": "not used",
+            "local_runtime": "supported, CPU or GPU",
+            "dependency_profile": "torch, transformers, efficientnet-pytorch",
+            "license_caveat": "external project and checkpoint licenses apply",
+            "verification": (
+                "Same waypoints as the original code. Drives a simulated robot in Gazebo; "
+                "does not stop at the goal or guarantee obstacle avoidance."
+            ),
+        },
+    ),
     "groot": AdapterInfo(
         name="groot",
         target="vla_ros2.adapters.groot:GR00TAdapter",

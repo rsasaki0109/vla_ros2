@@ -2,11 +2,21 @@
 
 ROS2-native on-robot runtime for Vision-Language-Action (VLA) models.
 
+**Manipulation** – one arm, many tasks
+
 ![A simulated robot arm opens drawers, uses a stove, shelves a book and packs groceries from text instructions](docs/assets/libero_montage.webp)
 
 <sub>`vla_runtime_node` driving the [LIBERO](https://libero-project.github.io/) simulator over ROS 2
 topics, with one SmolVLA checkpoint for every task. Selected successful runs, sped up; the simulator
 runs slower than real time to match CPU inference.</sub>
+
+**Navigation** – one start, three destinations
+
+![A simulated wheeled robot drives through a house to a refrigerator, a blue chair and a wooden door, as instructed](docs/assets/house_navigation.webp)
+
+<sub>The same node driving a wheeled robot in Gazebo with OmniVLA-edge: one camera, no map, real-time
+inference on a CPU. Real runs from the same start, rendered again at twice the speed; the demo decides when
+to stop. [Try it](docs/navigation.md).</sub>
 
 [![CI](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml/badge.svg)](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
@@ -42,6 +52,7 @@ camera + instruction + robot state + timestamp
 | Evo-1 | `vla_cpp`, images on OpenVINO | 7 s, CPU | 1.4 Hz |
 | Evo-1 | `vla_cpp` | 17 s, CPU | 0.6 Hz |
 | SmolVLA | `smolvla` (PyTorch) | about 1 s, GPU | – |
+| OmniVLA-edge, for [navigation](docs/navigation.md) | `omnivla-edge` (PyTorch) | 0.1 s, CPU | – |
 | OpenVLA, π0 | `openvla`, `pi0` (PyTorch) | not measured | – |
 
 CPU: three cores of a server CPU with AMX, and `vla-server` built on that machine. The released
@@ -78,6 +89,14 @@ If inference is too slow for `CONTROL_HZ`, the plan runs out and tasks fail; the
 Evo-1) suit a CPU without AMX. Next: [each step by hand](docs/libero.md#start-it-by-hand),
 [more speed](docs/libero.md#encode-the-images-on-openvino) or
 [what a model swap changes](docs/libero.md#swap-the-model).
+
+**Navigation** needs `ros-jazzy-ros-gz-sim` and `ros-jazzy-ros-gz-bridge` from apt:
+
+```bash
+./scripts/run_navigation_demo.sh "blue chair"                 # or "refrigerator", "wooden door"
+```
+
+Details: [navigation](docs/navigation.md).
 
 ## Run it on your robot
 
@@ -120,6 +139,7 @@ Follow [BRINGUP.md](ros2/BRINGUP.md) for topic names, action limits and a phased
 | [Workspace](ros2/WORKSPACE.md), [bring-up](ros2/BRINGUP.md), [Gazebo](ros2/SIM.md) | build, real robot, simulation |
 | [vla.cpp](docs/vla_cpp.md) | SmolVLA and Evo-1 without PyTorch |
 | [LIBERO](docs/libero.md) | the simulator demo, OpenVINO, speed, swapping models |
+| [Navigation](docs/navigation.md) | OmniVLA-edge on a wheeled robot in a simulated house |
 | [Async chunks](docs/async_chunks.md) | moving during inference, Real-Time Chunking, success rates |
 | [Multi-step tasks](docs/multi_step_tasks.md) | success detectors, sequencer, goal planner |
 | [Evaluation](docs/evaluation.md) | recorded demos, rosbag latency, adapter comparison |
@@ -136,6 +156,7 @@ pip install -e ".[openvla]"      # + OpenVLA dependencies
 pip install -e ".[smolvla]"      # + SmolVLA (LeRobot) dependencies
 pip install -e ".[vla-cpp]"      # + client for a local vla.cpp server (no PyTorch)
 pip install -e ".[vla-cpp-openvino]" # + its image encoder on OpenVINO
+pip install -e ".[omnivla]"      # + OmniVLA-edge navigation (PyTorch, CPU is enough)
 pip install -e ".[playground]"   # + Gradio browser playground
 pip install -e ".[vlm]"          # + SmolVLM2 success detector
 pip install -e ".[dev]"          # + test/lint tooling

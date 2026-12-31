@@ -96,6 +96,20 @@ class ParsedTwist:
     angular_z: float = 0.0
 
 
+def parsed_twist_from_base_twist(parsed: ParsedVLAAction) -> ParsedTwist | None:
+    """The velocity of a mobile base; ``None`` if a component is missing or not known."""
+
+    known = {"linear_x", "linear_y", "angular_z"}
+    values = parsed.named_values
+    if parsed.action_space != "base_twist" or not {"linear_x", "angular_z"} <= set(values) <= known:
+        return None
+    return ParsedTwist(
+        linear_x=values["linear_x"],
+        linear_y=values.get("linear_y", 0.0),
+        angular_z=values["angular_z"],
+    )
+
+
 def parsed_twist_from_eef_delta(parsed: ParsedVLAAction) -> ParsedTwist | None:
     if parsed.action_space and parsed.action_space != "eef_delta":
         return None

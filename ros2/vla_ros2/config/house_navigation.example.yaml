@@ -1,0 +1,33 @@
+# A simulated robot drives through a house with OmniVLA-edge; see docs/navigation.md.
+#
+# Simulation only: dry_run is false and actuation is enabled, so actions reach the wheels.
+vla_runtime_node:
+  ros__parameters:
+    model_name: omnivla-edge
+    device: cpu
+    model_kwargs_json: '{"max_linear": 0.3, "max_angular": 0.3, "num_threads": 2}'
+    dry_run: false
+    image_topic: /house/camera
+    require_image: true
+    instruction_topic: /house/instruction
+    action_topic: /house/action
+    action_chunk_topic: /house/action_chunk
+    status_topic: /house/status
+    diagnostics_topic: /house/diagnostics
+    action_low: "0.0,-0.3"
+    action_high: "0.3,0.3"
+    # The model expects images 1/3 s apart. An inference starts on one tick and its action is
+    # published on the next, so 6 Hz gives 3 actions per second if one takes less than 1/6 s.
+    control_hz: 6.0
+    # No new instruction for this long stops the robot: the model itself never stops.
+    stale_instruction_timeout_sec: 0.6
+    stale_image_timeout_sec: 1.0
+vla_controller_bridge_node:
+  ros__parameters:
+    action_topic: /house/action
+    cmd_vel_topic: /house/cmd_vel
+    publish_parsed: false
+    enable_actuation: true
+    publish_cmd_vel: true
+    cmd_vel_timeout_sec: 0.6
+    log_every_n: 30
