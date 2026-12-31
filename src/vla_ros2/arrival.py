@@ -16,6 +16,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from vla_ros2.core.errors import MissingDependencyError
+from vla_ros2.detour import Pose, object_position
 
 MODEL_ID = "google/owlvit-base-patch32"
 REVISION = "cbc355fb364588351c5d51c7f74465e8e7ec6f72"
@@ -68,24 +69,87 @@ class ArrivalConfig:
     maybe_score: float = 0.1
     max_step_m: float = 1.0  # between two checks that follow the same object
     required_consecutive: int = 2
+    # For something near from the start, which needs the pose of the robot: see NearFromStart.
+    near_start_score: float = 0.28
+    near_start_ratio: float = 3.0  # to the best sight further away
+    look_around_rad: float = 2 * math.pi  # less the field of view is enough
+    same_object_m: float = 0.6  # two sights within this are of the same object
+    moved_m: float = 0.3  # further from where it began, it has to look around again
 
     def __post_init__(self) -> None:
         if not 0 <= self.min_m < self.near_m or self.required_consecutive < 1:
             raise ValueError("need 0 <= min_m < near_m and required_consecutive >= 1")
 
 
+class NearFromStart:
+    """Whether the robot was at its goal already when the goal came.
+
+    The detector always finds something, so something near may be another object. This needs a look
+    all around from one place. The object of the best sight must be near in two sights, and that one
+    much better than any of something further away. It must not be where the robot arrived at
+    another goal before.
+    """
+
+    def __init__(self, config: ArrivalConfig) -> None:
+        self.config = config
+        self._reached: dict[str, tuple[float, float]] = {}
+        self.reset("")
+
+    def reset(self, goal: str) -> None:
+        self._goal = goal
+        self._start: Pose | None = None
+
+    def reached(self, position: tuple[float, float]) -> None:
+        self._reached[self._goal] = position
+
+    def update(self, pose: Pose, score: float, distance_m: float, bearing: float) -> bool:
+        config = self.config
+        start = self._start
+        if start is None or math.dist((pose.x, pose.y), (start.x, start.y)) > config.moved_m:
+            self._start = pose
+            self._yaw = pose.yaw
+            self._turned = 0.0
+            self._sights: list[tuple[float, tuple[float, float], bool]] = []
+        self._turned += abs(math.remainder(pose.yaw - self._yaw, 2 * math.pi))
+        self._yaw = pose.yaw
+        if config.min_m <= distance_m < math.inf:
+            position = object_position(pose, distance_m, bearing)
+            self._sights.append((score, position, distance_m < config.near_m))
+        if self._turned < config.look_around_rad or not self._sights:
+            return False
+        best, position, _ = max(self._sights)
+
+        def same(other: tuple[float, float]) -> bool:
+            return math.dist(position, other) <= config.same_object_m
+
+        # Just at near_m, some sights of the same object are near and others are not.
+        near = sum(s >= config.min_score and near and same(p) for s, p, near in self._sights)
+        other = max((s for s, p, near in self._sights if not near and not same(p)), default=0.0)
+        if (
+            best < max(config.near_start_score, config.near_start_ratio * other)
+            or near < config.required_consecutive
+            or any(same(at) for goal, at in self._reached.items() if goal != self._goal)
+        ):
+            return False
+        self.reached(position)  # it may be behind the robot now
+        return True
+
+
 class ArrivalJudge:
     """Turns detections into ``searching`` -> ``approaching`` -> ``arrived``.
 
-    A robot arrives by coming near: something that is already near when the instruction comes does
-    not count, because often that is the previous goal, taken for the new one.
+    A robot arrives by coming near. Something that is already near when the instruction comes is
+    often the previous goal, taken for the new one; it counts only with the robot's pose and after
+    a look around, see ``NearFromStart``.
     """
 
     def __init__(self, config: ArrivalConfig | None = None) -> None:
         self.config = config or ArrivalConfig()
+        self._near_start = NearFromStart(self.config)
         self.reset()
 
-    def reset(self) -> None:
+    def reset(self, goal: str = "") -> None:
+        self._near_start.reset(goal)
         self.phase = "searching"
         self.consecutive = 0
         self._far = 0  # checks in a row that saw it further away
@@ -99,8 +163,13 @@ class ArrivalJudge:
     def arrived(self) -> bool:
         return self.phase == "arrived"
 
-    def update(self, score: float, distance_m: float) -> bool:
-        """Add one check; returns whether this one says that the object is near."""
+    def update(
+        self, score: float, distance_m: float, *, bearing: float = 0.0, pose: Pose | None = None
+    ) -> bool:
+        """Add one check; returns whether this one says that the object is near.
+
+        ``pose`` is where the robot was when the image was taken.
+        """
 
         self.seen = score >= self.config.min_score and (self.config.min_m <= distance_m < math.inf)
         self.maybe = score >= self.config.maybe_score and (
@@ -125,6 +194,11 @@ class ArrivalJudge:
         self.consecutive = self.consecutive + 1 if near and self.phase == "approaching" else 0
         if self.consecutive >= self.config.required_consecutive:
             self.phase = "arrived"
+        if pose is not None:
+            if self._near_start.update(pose, score, distance_m, bearing):
+                self.phase = "arrived"
+            if self.arrived and near:
+                self._near_start.reached(object_position(pose, distance_m, bearing))
         return near
 
 

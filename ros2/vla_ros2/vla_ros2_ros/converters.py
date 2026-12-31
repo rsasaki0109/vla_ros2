@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import math
 from typing import Any
 
 import numpy as np
 from builtin_interfaces.msg import Time
+from nav_msgs.msg import Odometry
 from sensor_msgs.msg import Image
 from std_msgs.msg import Header
 from vla_ros2_msgs.msg import VLAAction as VLAActionMsg
@@ -12,6 +14,7 @@ from vla_ros2_msgs.msg import VLAActionChunk as VLAActionChunkMsg
 from vla_ros2_msgs.msg import VLAStatus as VLAStatusMsg
 
 from vla_ros2.core.types import VLAAction, VLAActionChunk
+from vla_ros2.detour import Pose
 
 
 def ros_image_to_numpy(msg: Image) -> np.ndarray:
@@ -33,6 +36,12 @@ def ros_image_to_numpy(msg: Image) -> np.ndarray:
     if msg.encoding in {"bgr8", "bgra8"}:
         image = image[..., [2, 1, 0, *range(3, channels)]]
     return image
+
+
+def odometry_to_pose(msg: Odometry) -> Pose:
+    p, q = msg.pose.pose.position, msg.pose.pose.orientation
+    yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+    return Pose(msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9, p.x, p.y, yaw)
 
 
 def _header(stamp: Time, frame_id: str | None = None) -> Header:

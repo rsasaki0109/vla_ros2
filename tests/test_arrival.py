@@ -7,6 +7,7 @@ import pytest
 
 from vla_ros2.arrival import ArrivalConfig, ArrivalJudge, FloorCamera, OwlVitDetector
 from vla_ros2.core.errors import MissingDependencyError
+from vla_ros2.detour import Pose
 
 
 def _box(center_x: float, bottom: float) -> tuple[float, float, float, float]:
@@ -118,3 +119,68 @@ def test_follows_an_object_with_low_scores_until_it_is_near() -> None:
     lost = (0.01, math.inf)
     assert _arrives(*way, lost, (0.2, 1.3), (0.2, 1.1))
     assert not _arrives(*way, lost, lost, (0.2, 1.3), (0.2, 1.1))
+
+
+def _look_around(
+    judge: ArrivalJudge,
+    things: dict[float, tuple[float, float]],
+    *,
+    at: tuple[float, float] = (0.0, 0.0),
+    turn: float = 2 * math.pi,
+) -> bool:
+    """Turn on the spot by steps of 0.25 rad, with ``things`` as direction: (score, distance)."""
+
+    for step in range(int(turn / 0.25) + 2):
+        yaw = step * 0.25
+        score, distance, bearing = 0.01, math.inf, 0.0
+        for direction, thing in things.items():
+            offset = math.remainder(direction - yaw, 2 * math.pi)
+            if abs(offset) < 0.5:
+                (score, distance), bearing = thing, offset
+        judge.update(score, distance, bearing=bearing, pose=Pose(0.0, *at, yaw))
+        if judge.arrived:
+            return True
+    return False
+
+
+def test_at_the_goal_from_the_start_after_a_look_around() -> None:
+    near = (0.35, 1.2)
+    assert _look_around(ArrivalJudge(), {1.0: near})
+    assert not _look_around(ArrivalJudge(), {1.0: near}, turn=5.0)
+    assert not _look_around(ArrivalJudge(), {1.0: (0.25, 1.2)})  # too doubtful
+    # Perhaps the goal is further away, and what is near is something else.
+    assert not _look_around(ArrivalJudge(), {1.0: near, 4.0: (0.14, 5.0)}, turn=15.0)
+    assert _look_around(ArrivalJudge(), {1.0: near, 4.0: (0.08, 5.0)})
+    # Without odometry it cannot tell.
+    judge = ArrivalJudge()
+    for _ in range(50):
+        judge.update(*near)
+    assert not judge.arrived
+
+
+def test_at_the_goal_when_it_is_just_at_the_limit() -> None:
+    judge = ArrivalJudge(ArrivalConfig(near_m=1.5))
+    for step, (score, distance) in enumerate([(0.27, 1.49), (0.33, 1.56), (0.26, 1.4)]):
+        judge.update(score, distance, bearing=-0.2 * step, pose=Pose(0.0, 0.0, 0.0, 0.2 * step))
+    assert not judge.arrived
+    assert _look_around(judge, {})
+
+
+def test_the_previous_goal_is_not_the_new_one() -> None:
+    judge = ArrivalJudge()
+    judge.reset("refrigerator")
+    assert _look_around(judge, {1.0: (0.3, 1.2)})
+    judge.reset("wooden door")
+    assert not _look_around(judge, {1.0: (0.3, 1.2)})
+    # Something else beside it can be, and the same goal again too.
+    judge.reset("blue chair")
+    assert _look_around(judge, {1.0: (0.3, 1.2), 2.5: (0.4, 1.0)})
+    judge.reset("refrigerator")
+    assert _look_around(judge, {1.0: (0.3, 1.2)})
+
+
+def test_driving_away_starts_the_look_around_again() -> None:
+    judge = ArrivalJudge()
+    assert not _look_around(judge, {1.0: (0.3, 1.2)}, turn=4.0)
+    assert not _look_around(judge, {}, at=(2.0, 0.0), turn=4.0)
+    assert not _look_around(judge, {}, at=(2.0, 0.0))

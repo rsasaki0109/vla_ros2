@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 import time
 from pathlib import Path
 
 import pytest
 import rclpy
+from nav_msgs.msg import Odometry
 from rclpy.executors import SingleThreadedExecutor
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
@@ -39,7 +41,12 @@ class _FakeDetector:
 @pytest.fixture
 def ros(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(arrival, "OwlVitDetector", _FakeDetector)
-    overrides = {"camera_height_m": 0.4, "camera_horizontal_fov_rad": 1.9, "check_hz": 50.0}
+    overrides = {
+        "camera_height_m": 0.4,
+        "camera_horizontal_fov_rad": 1.9,
+        "check_hz": 50.0,
+        "odom_topic": "/odom",
+    }
     rclpy.init(args=["--ros-args"] + [a for k, v in overrides.items() for a in ("-p", f"{k}:={v}")])
     node = arrival.ArrivalNode()
     probe = rclpy.create_node("arrival_probe", use_global_arguments=False)
@@ -81,6 +88,35 @@ def test_reports_the_arrival_once_per_instruction(ros) -> None:
     sofa = [s for s in statuses if s.instruction == "sofa"]
     assert not any(s.success for s in sofa)
     assert sofa[-1].answer_text == "searching" and sofa[-1].last_check_success
+
+
+def test_at_the_goal_from_the_start(ros) -> None:
+    executor, probe = ros
+    statuses: list[VLATaskStatus] = []
+    probe.create_subscription(VLATaskStatus, "/vla/task_status", statuses.append, status_qos(50))
+    images = probe.create_publisher(Image, "/camera/image_raw", image_qos())
+    instructions = probe.create_publisher(String, "/vla/instruction", instruction_qos(10))
+    odometry = probe.create_publisher(Odometry, "/odom", 10)
+    image = Image(height=64, width=64, encoding="rgb8", step=192, data=bytes(64 * 64 * 3))
+    odom = Odometry()
+
+    def run(rate: float, done) -> None:
+        start = time.monotonic()
+        while time.monotonic() < start + 8 and not done():
+            yaw = rate * (time.monotonic() - start)
+            image.header.stamp = odom.header.stamp = probe.get_clock().now().to_msg()
+            odom.pose.pose.position.x = 0.1 * math.sin(yaw)
+            odom.pose.pose.orientation.z = math.sin(yaw / 2)
+            odom.pose.pose.orientation.w = math.cos(yaw / 2)
+            odometry.publish(odom)
+            images.publish(image)
+            instructions.publish(String(data="sofa"))
+            executor.spin_once(timeout_sec=0.01)
+        assert done()
+
+    run(0.0, lambda: len(statuses) >= 10)
+    assert statuses[-1].last_check_success and not any(s.success for s in statuses)
+    run(2.0, lambda: statuses[-1].success)
 
 
 def test_camera_is_required() -> None:
