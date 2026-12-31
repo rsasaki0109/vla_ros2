@@ -63,7 +63,9 @@ git clone https://github.com/rsasaki0109/vla_ros2.git && cd vla_ros2
 
 The first run installs into `.venv-libero` and downloads the model and `vla-server` into `models/` (several GB).
 Then it starts `vla-server`, the VLA node and the simulator, prints whether the robot completed the task,
-and stops everything. It does not succeed every time.
+and stops everything. It does not succeed every time: SmolVLA
+completed its default task in 8 of 12 runs, because the model starts from random noise. If it fails, run it
+again.
 
 ```bash
 ./scripts/run_libero_demo.sh --suite libero_object --task 4   # another task
