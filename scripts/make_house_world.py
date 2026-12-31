@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 
 CAMERA_HEIGHT = 0.4
+LASER_HEIGHT = 0.22  # above the body; the thin mast is inside its shortest range
 
 SYSTEMS = """
     <physics name="fast" type="ode">
@@ -95,6 +96,11 @@ def robot(x: float, y: float, yaw: float) -> str:
           <camera><horizontal_fov>1.9</horizontal_fov>
             <image><width>256</width><height>256</height></image>
             <clip><near>0.05</near><far>40</far></clip></camera></sensor>
+        <sensor name="laser" type="gpu_lidar"><pose>0 0 {LASER_HEIGHT} 0 0 0</pose>
+          <topic>house/scan</topic><update_rate>5</update_rate><always_on>1</always_on>
+          <lidar><scan><horizontal><samples>360</samples><min_angle>-3.1416</min_angle>
+            <max_angle>3.1241</max_angle></horizontal></scan>
+            <range><min>0.18</min><max>8</max></range></lidar></sensor>
       </link>{wheels}
       <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
         <left_joint>left_joint</left_joint><right_joint>right_joint</right_joint>
@@ -106,6 +112,18 @@ def robot(x: float, y: float, yaw: float) -> str:
         <odom_topic>house/odom</odom_topic><odom_publish_frequency>20</odom_publish_frequency>
         <robot_base_frame>base_link</robot_base_frame>
       </plugin>
+    </model>"""
+
+
+def box(x: float, y: float) -> str:
+    """Something in the way: 0.4 m wide and 0.5 m high."""
+
+    shape = "<box><size>0.4 0.4 0.5</size></box>"
+    return f"""
+    <model name="box"><static>true</static><pose>{x} {y} 0.25 0 0 0</pose>
+      <link name="link"><collision name="c"><geometry>{shape}</geometry></collision>
+        {_visual("v", "0 0 0 0 0 0", shape, "0.85 0.55 0.2 1")}
+      </link>
     </model>"""
 
 
@@ -143,11 +161,13 @@ def main() -> None:
         metavar=("X", "Y", "YAW"),
         help="where the robot starts",
     )
+    parser.add_argument("--box", type=float, nargs=2, metavar=("X", "Y"), help="put a box there")
     args = parser.parse_args()
     fix_models(args.checkout / "models")
     world = house((args.checkout / "worlds" / "small_house.world").read_text(encoding="utf-8"))
     output = args.checkout / "house.sdf"
-    world = world.replace("</world>", robot(*args.start) + "\n  </world>")
+    models = robot(*args.start) + (box(*args.box) if args.box else "")
+    world = world.replace("</world>", models + "\n  </world>")
     output.write_text(world, encoding="utf-8")
     print(output)
 

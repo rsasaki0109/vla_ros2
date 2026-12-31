@@ -12,6 +12,7 @@
 #
 # Environment:
 #   START="X Y YAW"  where the robot starts (default: "3.0 -2.0 -0.1", beside the living room)
+#   BOX="X Y"        puts a box there, to see the robot stop in front of it (default: none)
 #   VLA_ROS2_VENV    virtual environment (default: .venv-navigation)
 #
 # Do not use `set -u` — sourcing ROS setup files references unset variables.
@@ -106,7 +107,8 @@ if [[ "$(git -C "${HOUSE}" rev-parse HEAD 2>/dev/null)" != "${HOUSE_COMMIT}" ]];
   mv "${HOUSE}.part" "${HOUSE}"
 fi
 read -r -a start_pose <<<"${START:-3.0 -2.0 -0.1}"
-python "${ROOT}/scripts/make_house_world.py" "${HOUSE}" --start "${start_pose[@]}" >/dev/null
+read -r -a box <<<"${BOX:+--box ${BOX}}"
+python "${ROOT}/scripts/make_house_world.py" "${HOUSE}" --start "${start_pose[@]}" "${box[@]}" >/dev/null
 
 log "building the ROS 2 packages"
 python -m colcon --log-base "${WORKSPACE}/log" build --base-paths "${ROOT}/ros2" \
@@ -167,11 +169,14 @@ start simulator gz sim -s -r --headless-rendering "${HOUSE}/house.sdf"
 start bridge "/opt/ros/jazzy/lib/ros_gz_bridge/parameter_bridge" \
   "/house/camera@sensor_msgs/msg/Image[gz.msgs.Image" \
   "/house/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry" \
+  "/house/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan" \
   "/house/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist"
 # Not `ros2 run`: a signal must reach the node itself.
 start node "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_runtime_node" \
   --ros-args --params-file "${CONFIG}"
 start controller "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_controller_bridge_node" \
+  --ros-args --params-file "${CONFIG}"
+start obstacle_stop "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_obstacle_stop_node" \
   --ros-args --params-file "${CONFIG}"
 start arrival "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_arrival_node" \
   --ros-args --params-file "${CONFIG}"
