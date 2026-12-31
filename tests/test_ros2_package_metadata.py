@@ -34,6 +34,7 @@ EXPECTED_ENTRY_POINTS = {
     "vla_servo_bridge_node": "vla_ros2_ros.servo_bridge:main",
     "vla_smolvla_input_node": "vla_ros2_ros.smolvla_input:main",
     "vla_success_detector_node": "vla_ros2_ros.success_detector:main",
+    "vla_arrival_node": "vla_ros2_ros.arrival:main",
     "vla_state_success_node": "vla_ros2_ros.state_success:main",
     "vla_task_sequencer_node": "vla_ros2_ros.task_sequencer:main",
 }

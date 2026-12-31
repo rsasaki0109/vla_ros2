@@ -15,8 +15,8 @@ runs slower than real time to match CPU inference.</sub>
 ![A simulated wheeled robot drives through a house to a refrigerator, a blue chair and a wooden door, as instructed](docs/assets/house_navigation.webp)
 
 <sub>The same node driving a wheeled robot in Gazebo with OmniVLA-edge: one camera, no map, real-time
-inference on a CPU. Real runs from the same start, rendered again at twice the speed; the demo decides when
-to stop. [Try it](docs/navigation.md).</sub>
+inference on a CPU. Real runs from the same start, rendered again at twice the speed. A second model
+finds the goal in the same image and stops the robot there. [Try it](docs/navigation.md).</sub>
 
 [![CI](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml/badge.svg)](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
@@ -139,7 +139,7 @@ Follow [BRINGUP.md](ros2/BRINGUP.md) for topic names, action limits and a phased
 | [Workspace](ros2/WORKSPACE.md), [bring-up](ros2/BRINGUP.md), [Gazebo](ros2/SIM.md) | build, real robot, simulation |
 | [vla.cpp](docs/vla_cpp.md) | SmolVLA and Evo-1 without PyTorch |
 | [LIBERO](docs/libero.md) | the simulator demo, OpenVINO, speed, swapping models |
-| [Navigation](docs/navigation.md) | OmniVLA-edge on a wheeled robot in a simulated house |
+| [Navigation](docs/navigation.md) | OmniVLA-edge on a wheeled robot in a simulated house, telling when it has arrived |
 | [Async chunks](docs/async_chunks.md) | moving during inference, Real-Time Chunking, success rates |
 | [Multi-step tasks](docs/multi_step_tasks.md) | success detectors, sequencer, goal planner |
 | [Evaluation](docs/evaluation.md) | recorded demos, rosbag latency, adapter comparison |

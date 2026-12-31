@@ -12,27 +12,54 @@ and weights under the MIT license); it takes about 0.1 s per inference on three 
 
 You need Ubuntu 24.04 with [ROS 2 Jazzy](../ros2/WORKSPACE.md#1-prerequisites) and
 `sudo apt install ros-jazzy-ros-gz-sim ros-jazzy-ros-gz-bridge`; no GPU. The first run installs into
-`.venv-navigation` and downloads the model and the house, about 3 GB in total. The house is
+`.venv-navigation` and downloads the models and the house, about 3.5 GB in total. The house is
 [AWS RoboMaker's small house](https://github.com/aws-robotics/aws-robomaker-small-house-world).
 
 ```text
 Gazebo camera -> vla_runtime_node (OmniVLA-edge, 3 actions/s) -> /house/action
   -> vla_controller_bridge_node -> /house/cmd_vel -> wheels
+Gazebo camera -> vla_arrival_node (OWL-ViT, 2 checks/s) -> /house/task_status -> stop
 ```
 
 ## What to expect
 
-From the start of the demo, a spot chosen because all three goals work from it, the robot arrived in all
-12 runs, 4 for each instruction, after 13 to 16 s. From four other starts nearby it reached the
-refrigerator and the blue chair every time, but from two of them it drove past the wooden door.
+From the start of the demo, a spot chosen because all three goals work from it, the robot stopped at its
+goal in all 12 runs, 4 for each instruction. From four other starts, not used to tune anything, it did in
+all 12 runs. It came to rest 0.5 to 1.7 m from the middle of the object, after 9 to 21 s of driving. Told
+to go to a "bed" or an "elephant", which the house does not show there, it did not report an arrival.
 
-- **It does not stop by itself.** The demo knows where the three objects are and stops sending the
-  instruction within 1.2 m; the node then stops on the stale instruction. The model does not get the
-  position. On a robot, you need your own check for the arrival.
+Not every start works: from one spot the robot drove past the wooden door.
+
+- **The goal must be in view at the start.** The robot does not look around for it.
 - **It is no collision avoidance.** Nothing keeps the robot from driving into furniture or people.
-- **Short descriptions work**, such as "blue chair". Another object needs its position, to tell when to
-  stop: `./scripts/run_navigation_demo.sh "sofa" --goal 0.3 -1.9`. `START="3.6 -1.6 -0.3"` starts
-  elsewhere (x, y, heading).
+- **Short descriptions work best**, such as "blue chair". `START="3.6 -1.6 -0.3"` starts elsewhere
+  (x, y, heading).
+
+## Stopping at the goal
+
+OmniVLA-edge does not say when it has arrived, so `vla_arrival_node` watches the same camera. An
+open-vocabulary detector, [OWL-ViT](https://huggingface.co/google/owlvit-base-patch32) (Apache-2.0, about
+0.6 s on two CPU cores), finds the object that the instruction names. Where the bottom of its box meets
+the floor gives the distance. Two checks in a row within `near_m` (1.5 m) report `success` on the
+`VLATaskStatus` topic; the sender then stops repeating the instruction, and the runtime stops the robot.
+
+It works with other navigation models too:
+
+```bash
+ros2 run vla_ros2 vla_arrival_node --ros-args \
+  -p camera_height_m:=0.4 -p camera_horizontal_fov_rad:=1.9
+```
+
+- The camera must look straight ahead, and the object must stand on a flat floor.
+- The robot must be slow enough for two checks inside `near_m`. Too close, the object fills the image and
+  is no longer found.
+- Something that is already near when the instruction comes does not count, because that is often the
+  previous goal.
+- **The detector mixes up similar objects.** In this house a refrigerator close by also passes for a
+  "wooden door".
+
+Two simpler ways did not work in this house: the distance that OmniVLA-edge itself predicts stayed at 3–7 m
+in front of the goal, and SmolVLM2-500M gave nearly the same answer near and far (AUROC 0.61 on 30 images).
 
 ## Use the adapter
 
