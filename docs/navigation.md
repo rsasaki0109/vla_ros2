@@ -35,12 +35,15 @@ The robot reached all three goals in 14 of 15 drives, in 50 to 90 s each:
 | The five other orders, twice each | 9 of 10 |
 
 The one failure was "blue chair", then "refrigerator": the robot stopped at a chair 1.6 m from the refrigerator.
-What is already near when the instruction comes does not count (see below), so it kept turning until the time
-was up. It never reported an arrival at the wrong place: it was 0.7 to 1.6 m from the middle of the object
+What was already near when the instruction came did not count then (see below), so it kept turning until the
+time was up. It never reported an arrival at the wrong place: it was 0.7 to 1.6 m from the middle of the object
 each time. Asked for an "elephant", it turned until the time was up.
 
 These drives were without `vla_obstacle_stop_node`. With it, the robot reached all three goals in 16 of 17
 drives; once it drove past a chair and lost it.
+
+With `odom_topic` for `vla_arrival_node` (see below), it reached every goal in 11 of 11 drives, 30 goals in all.
+Four of them began right in front of a goal, or of something that passes for one.
 
 - `BOX="5.0 -2.35"` puts a box in the way: the robot stops 8 cm in front of it, and Nav2 drives around it.
 - **It does not explore.** The robot turns on the spot; a goal in another room is not found.
@@ -80,9 +83,12 @@ ros2 run vla_ros2 vla_arrival_node --ros-args \
 - The camera must look straight ahead, and the object must stand on a flat floor.
 - The robot must be slow enough for two checks inside `near_m`. Too close, the object fills the image and
   is no longer found.
-- Something that is already near when the instruction comes does not count, because that is often the
-  previous goal. The robot must have seen it further away: twice clearly, or doubtfully and then coming
-  nearer without a jump.
+- The robot must have seen the object further away: twice clearly, or doubtfully and then coming nearer
+  without a jump. What is already near when the instruction comes is often the previous goal.
+- With `odom_topic`, something near from the start counts after the robot has looked all around: when the best
+  sight is near, scores at least 0.28 and three times as much as any sight further away, and is not where the
+  robot arrived at another goal before. At 24 places in this house that were not used to choose these numbers,
+  it found 19 of 24 near goals and never took another object for one. The robot may then face away from the goal.
 - **The detector mixes up similar objects.** In this house a refrigerator close by also passes for a
   "wooden door".
 

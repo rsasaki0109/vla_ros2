@@ -28,6 +28,7 @@ from vla_ros2_msgs.msg import VLAInstruction as VLAInstructionMsg
 from vla_ros2_msgs.msg import VLATaskStatus as VLATaskStatusMsg
 
 from vla_ros2.detour import Pose, PoseHistory, StuckJudge, object_position, stand_off
+from vla_ros2_ros.converters import odometry_to_pose
 from vla_ros2_ros.qos import instruction_qos, status_qos
 from vla_ros2_ros.spin import spin_node
 
@@ -149,10 +150,7 @@ class DetourNode(Node):
         self._blocked = json.loads(msg.data).get("state") == "blocked"
 
     def _odom_cb(self, msg: Odometry) -> None:
-        p, q = msg.pose.pose.position, msg.pose.pose.orientation
-        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
-        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
-        self._poses.add(Pose(stamp, p.x, p.y, yaw))
+        self._poses.add(odometry_to_pose(msg))
         self._frame = msg.header.frame_id or self._frame
 
     def _tick(self) -> None:

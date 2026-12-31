@@ -13,6 +13,7 @@ from time import monotonic, perf_counter
 from typing import Any
 
 import numpy as np
+from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from sensor_msgs.msg import Image
 from std_msgs.msg import String
@@ -20,7 +21,8 @@ from vla_ros2_msgs.msg import VLAInstruction as VLAInstructionMsg
 from vla_ros2_msgs.msg import VLATaskStatus as VLATaskStatusMsg
 
 from vla_ros2.arrival import ArrivalConfig, ArrivalJudge, Detection, FloorCamera, OwlVitDetector
-from vla_ros2_ros.converters import ros_image_to_numpy
+from vla_ros2.detour import PoseHistory
+from vla_ros2_ros.converters import odometry_to_pose, ros_image_to_numpy
 from vla_ros2_ros.qos import image_qos, instruction_qos, status_qos
 from vla_ros2_ros.spin import spin_node
 
@@ -32,6 +34,9 @@ class ArrivalNode(Node):
         self.declare_parameter("instruction_topic", "/vla/instruction")
         self.declare_parameter("instruction_msg_type", "string")
         self.declare_parameter("task_status_topic", "/vla/task_status")
+        # With odometry, on the same clock as the images, the robot can also find that it was at its
+        # goal from the start. Without it (empty), something near from the start never counts.
+        self.declare_parameter("odom_topic", "")
         # The camera must look straight ahead. Both are required: a wrong one gives wrong distances.
         self.declare_parameter("camera_height_m", 0.0)
         self.declare_parameter("camera_horizontal_fov_rad", 0.0)
@@ -56,12 +61,14 @@ class ArrivalNode(Node):
                 min_score=float(value("min_score")),
                 maybe_score=float(value("maybe_score")),
                 required_consecutive=int(value("required_consecutive")),
+                look_around_rad=2 * math.pi - self._camera.horizontal_fov_rad / 2,
             )
         )
         self._stale_image_timeout_sec = float(value("stale_image_timeout_sec"))
         self._detector = OwlVitDetector(
             device=str(value("device")), num_threads=int(value("num_threads"))
         )
+        self._poses = PoseHistory()
         self._image: Image | None = None
         self._image_received_at = -math.inf
         self._goal = ("", "")  # instruction, task_id
@@ -73,6 +80,13 @@ class ArrivalNode(Node):
         self._worker = ThreadPoolExecutor(max_workers=1)
 
         self.create_subscription(Image, str(value("image_topic")), self._image_cb, image_qos())
+        if str(value("odom_topic")):
+            self.create_subscription(
+                Odometry,
+                str(value("odom_topic")),
+                lambda msg: self._poses.add(odometry_to_pose(msg)),
+                10,
+            )
         instruction_topic = str(value("instruction_topic"))
         if str(value("instruction_msg_type")) == "vla_instruction":
             self.create_subscription(
@@ -102,7 +116,7 @@ class ArrivalNode(Node):
         goal = (text.strip(), task_id)
         if goal != self._goal:
             self._goal = goal
-            self._judge.reset()
+            self._judge.reset(goal[0])
             self._checks = 0
             self._status = None
 
@@ -155,7 +169,10 @@ class ArrivalNode(Node):
             self.get_logger().error(f"arrival check failed: {exc}")
             return
         distance = self._camera.distance(detection.box, *size)
-        near = self._judge.update(detection.score, distance)
+        bearing = self._camera.bearing(detection.box)
+        near = self._judge.update(
+            detection.score, distance, bearing=bearing, pose=self._poses.at(image_stamp)
+        )
         self._checks += 1
 
         msg = VLATaskStatusMsg()
@@ -175,7 +192,7 @@ class ArrivalNode(Node):
                 "seen": self._judge.seen,
                 "maybe": self._judge.maybe,
                 "distance_m": round(distance, 2) if math.isfinite(distance) else None,
-                "bearing_rad": round(self._camera.bearing(detection.box), 3),
+                "bearing_rad": round(bearing, 3),
                 "image_stamp": image_stamp,
                 "box": [round(v, 3) for v in detection.box],
             }
