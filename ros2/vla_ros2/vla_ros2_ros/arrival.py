@@ -37,6 +37,7 @@ class ArrivalNode(Node):
         self.declare_parameter("camera_horizontal_fov_rad", 0.0)
         self.declare_parameter("near_m", 1.5)
         self.declare_parameter("min_score", 0.15)
+        self.declare_parameter("maybe_score", 0.1)
         self.declare_parameter("required_consecutive", 2)
         self.declare_parameter("check_hz", 2.0)
         self.declare_parameter("stale_image_timeout_sec", 1.0)
@@ -53,6 +54,7 @@ class ArrivalNode(Node):
             ArrivalConfig(
                 near_m=float(value("near_m")),
                 min_score=float(value("min_score")),
+                maybe_score=float(value("maybe_score")),
                 required_consecutive=int(value("required_consecutive")),
             )
         )
@@ -165,6 +167,7 @@ class ArrivalNode(Node):
         msg.metadata_json = json.dumps(
             {
                 "seen": self._judge.seen,
+                "maybe": self._judge.maybe,
                 "distance_m": round(distance, 2) if math.isfinite(distance) else None,
                 "box": [round(v, 3) for v in detection.box],
             }

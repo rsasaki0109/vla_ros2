@@ -7,7 +7,11 @@ from vla_ros2.goal_search import GoalSearch, GoalSearchConfig
 
 def _check(search: GoalSearch, now: float, what: str) -> None:
     search.on_check(
-        now, seen=what in {"far", "near"}, near=what == "near", arrived=what == "arrived"
+        now,
+        seen=what in {"far", "near"},
+        near=what == "near",
+        arrived=what == "arrived",
+        maybe=what in {"far", "maybe"},
     )
 
 
@@ -59,6 +63,26 @@ def test_searches_again_after_losing_the_goal() -> None:
     assert search.turn(5.5)
 
 
+def test_a_doubtful_sight_counts_only_after_a_full_turn() -> None:
+    search = GoalSearch(GoalSearchConfig(full_turn_sec=3.0, lost_sec=2.0))
+    assert _run(search, "none none maybe maybe maybe") == [
+        "looking",
+        "turning",
+        "turning",
+        "turning",
+        "driving",  # after three seconds of turning
+    ]
+    for now in (6.0, 8.0, 10.0):  # and it is enough to keep driving
+        _check(search, now, "maybe")
+    assert search.state == "driving"
+    search.reset()
+    assert _run(search, "none none maybe") == ["looking", "turning", "turning"]
+
+
+def test_a_doubtful_sight_confirms_a_good_one() -> None:
+    assert _run(GoalSearch(), "maybe far maybe") == ["looking", "looking", "driving"]
+
+
 def test_does_not_turn_without_fresh_checks() -> None:
     search = GoalSearch(GoalSearchConfig(stale_check_sec=2.0))
     assert not search.turn(0.0)
@@ -78,5 +102,7 @@ def test_stays_arrived_until_the_next_goal() -> None:
 def test_rejects_impossible_settings() -> None:
     with pytest.raises(ValueError, match="look_first"):
         GoalSearchConfig(look_first=0)
+    with pytest.raises(ValueError, match="full_turn_sec"):
+        GoalSearchConfig(full_turn_sec=0.0)
     with pytest.raises(ValueError, match="lost_sec"):
         GoalSearchConfig(lost_sec=0.0)

@@ -82,3 +82,39 @@ def test_names_its_extra_when_dependencies_are_missing(monkeypatch: pytest.Monke
     monkeypatch.setitem(sys.modules, "transformers", None)
     with pytest.raises(MissingDependencyError, match=r"vla_ros2\[omnivla\]"):
         OwlVitDetector()
+
+
+def test_a_low_score_is_only_a_maybe() -> None:
+    judge = ArrivalJudge()
+    for score, distance, expected in (
+        (0.3, 3.0, (True, True)),
+        (0.12, 3.0, (False, True)),
+        (0.05, 3.0, (False, False)),
+        (0.12, 1.0, (False, False)),
+        (0.12, math.inf, (False, False)),
+    ):
+        judge.update(score, distance)
+        assert (judge.seen, judge.maybe) == expected
+    for distance in (3.0, 2.9, 1.0, 0.9):
+        assert not judge.update(0.12, distance)
+    assert not judge.arrived
+
+
+def _arrives(*checks: tuple[float, float]) -> bool:
+    judge = ArrivalJudge()
+    for score, distance in checks:
+        judge.update(score, distance)
+    return judge.arrived
+
+
+def test_follows_an_object_with_low_scores_until_it_is_near() -> None:
+    way = [(0.12, 3.1), (0.11, 2.2), (0.14, 1.7)]
+    assert _arrives(*way, (0.2, 1.3), (0.2, 1.1))
+    assert not _arrives(*way, (0.12, 1.3), (0.12, 1.1))  # near, but too doubtful
+    # From one object to another: not an approach.
+    assert not _arrives((0.12, 4.5), (0.11, 4.5), (0.2, 1.0), (0.2, 1.0))
+    assert not _arrives((0.12, 4.5), (0.12, 1.7), (0.2, 1.0), (0.2, 1.0))
+    # One check that misses it does not matter, two do.
+    lost = (0.01, math.inf)
+    assert _arrives(*way, lost, (0.2, 1.3), (0.2, 1.1))
+    assert not _arrives(*way, lost, lost, (0.2, 1.3), (0.2, 1.1))

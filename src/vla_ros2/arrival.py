@@ -58,6 +58,10 @@ class ArrivalConfig:
     # A box that reaches this close is cut off by the image or is the floor itself.
     min_m: float = 0.5
     min_score: float = 0.15
+    # Perhaps the object. Enough to follow it on the way, and for vla_ros2.goal_search when a full
+    # turn showed nothing better.
+    maybe_score: float = 0.1
+    max_step_m: float = 1.0  # between two checks that follow the same object
     required_consecutive: int = 2
 
     def __post_init__(self) -> None:
@@ -80,7 +84,11 @@ class ArrivalJudge:
         self.phase = "searching"
         self.consecutive = 0
         self._far = 0  # checks in a row that saw it further away
+        self._followed = 0  # the same, counting also what is only perhaps the object
+        self._missed = 0  # checks since then; one does not matter
+        self._last_m = math.inf
         self.seen = False  # in the latest check
+        self.maybe = False  # perhaps, further away: the score alone is too low to be sure
 
     @property
     def arrived(self) -> bool:
@@ -90,12 +98,25 @@ class ArrivalJudge:
         """Add one check; returns whether this one says that the object is near."""
 
         self.seen = score >= self.config.min_score and (self.config.min_m <= distance_m < math.inf)
+        self.maybe = score >= self.config.maybe_score and (
+            self.config.near_m <= distance_m < math.inf
+        )
         near = self.seen and distance_m < self.config.near_m
         if self.arrived:
             return near
         self._far = self._far + 1 if self.seen and not near else 0
-        if self._far >= self.config.required_consecutive:
+        # A doubtful object must come near without a jump: that would be another object.
+        steady = abs(distance_m - self._last_m) <= self.config.max_step_m
+        followed = self._followed >= self.config.required_consecutive and near and steady
+        if self._far >= self.config.required_consecutive or followed:
             self.phase = "approaching"
+        if self.seen or self.maybe:
+            self._followed = (self._followed + 1 if steady else 1) if self.maybe else 0
+            self._missed, self._last_m = 0, distance_m
+        else:
+            self._missed += 1
+            if self._missed > 1:
+                self._followed, self._last_m = 0, math.inf
         self.consecutive = self.consecutive + 1 if near and self.phase == "approaching" else 0
         if self.consecutive >= self.config.required_consecutive:
             self.phase = "arrived"

@@ -24,14 +24,18 @@ vla_controller_bridge_node                                                  -> /
 
 ## What to expect
 
-In the order of the demo, the robot reached all three goals in 7 of 7 drives, in about 50 s each. Turned
-away from the kitchen at the start, it did so from one of two other places. In the five other orders it
-reached all three in 3 of 5 drives.
+The robot reached all three goals in 14 of 15 drives, in 50 to 90 s each:
 
-What failed was always the same: looking for the refrigerator from 4 to 6 m away. The detector is unsure
-about it from there, so the robot kept turning until the time was up. In these 14 drives it never reported
-an arrival at the wrong place: it was 0.7 to 1.4 m from the middle of the object each time. Asked for an
-"elephant", it turned until the time was up.
+| Drives | Reached all three |
+|---|---|
+| In the order of the demo | 2 of 2 |
+| The same order from two other places | 3 of 3 |
+| The five other orders, twice each | 9 of 10 |
+
+The one failure was "blue chair", then "refrigerator": the robot stopped at a chair 1.6 m from the refrigerator.
+What is already near when the instruction comes does not count (see below), so it kept turning until the time
+was up. It never reported an arrival at the wrong place: it was 0.7 to 1.6 m from the middle of the object
+each time. Asked for an "elephant", it turned until the time was up.
 
 - **It is no collision avoidance.** Nothing keeps the robot from driving into furniture or people.
 - **It does not explore.** The robot turns on the spot; a goal in another room is not found.
@@ -45,6 +49,10 @@ the door out of view, it wandered off. `vla_goal_search_node` therefore stands b
 goal and the runtime. As long as the arrival checks do not see the goal, it turns the robot on the spot;
 after two checks that see it, it passes the instruction on. If the goal stays out of sight for 5 s on the
 way, it searches again.
+
+How sure the detector is depends on the object: in this house a door scores about 0.5, but a refrigerator 5 m
+away only 0.1 to 0.2. A lower limit for everything would take many other things for a door. So the first full
+turn asks for a score of 0.15 (`min_score`), and only if that finds nothing, 0.10 (`maybe_score`) is enough.
 
 The node publishes turning actions only with `dry_run: false`; like everywhere, the default is `true`.
 
@@ -68,7 +76,8 @@ ros2 run vla_ros2 vla_arrival_node --ros-args \
 - The robot must be slow enough for two checks inside `near_m`. Too close, the object fills the image and
   is no longer found.
 - Something that is already near when the instruction comes does not count, because that is often the
-  previous goal.
+  previous goal. The robot must have seen it further away: twice clearly, or doubtfully and then coming
+  nearer without a jump.
 - **The detector mixes up similar objects.** In this house a refrigerator close by also passes for a
   "wooden door".
 
