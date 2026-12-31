@@ -10,6 +10,7 @@ instruction on until the robot has arrived.
 from __future__ import annotations
 
 import json
+import math
 from time import monotonic
 from typing import Any
 
@@ -45,10 +46,16 @@ class GoalSearchNode(Node):
         def value(name: str) -> Any:
             return self.get_parameter(name).value
 
-        self._search = GoalSearch(GoalSearchConfig(lost_sec=float(value("lost_sec"))))
         self._stale_goal_sec = float(value("stale_goal_sec"))
         self._dry_run = bool(value("dry_run"))
         turn_rate = float(value("turn_rate"))
+        if turn_rate == 0.0:
+            raise ValueError("turn_rate must not be 0")
+        self._search = GoalSearch(
+            GoalSearchConfig(
+                full_turn_sec=2 * math.pi / abs(turn_rate), lost_sec=float(value("lost_sec"))
+            )
+        )
         self._turn = VLAAction(
             data=np.array([0.0, turn_rate], dtype=np.float32),
             spec=ActionSpec(
@@ -91,9 +98,11 @@ class GoalSearchNode(Node):
         goal = self._goal
         if goal is None or (msg.instruction, msg.task_id) != (goal.text.strip(), goal.task_id):
             return
+        check = json.loads(msg.metadata_json or "{}")
         self._search.on_check(
             monotonic(),
-            seen=bool(json.loads(msg.metadata_json or "{}").get("seen", False)),
+            seen=bool(check.get("seen", False)),
+            maybe=bool(check.get("maybe", False)),
             near=msg.last_check_success,
             arrived=msg.success,
         )
