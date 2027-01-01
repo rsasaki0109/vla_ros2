@@ -65,18 +65,21 @@ was chosen in the house, and none was changed for them:
 
 | Goal | Start | Reached |
 |---|---|---|
-| "stool", bookstore | the default, or `START="0.4 -3 0"` | 9 of 9 in 0.5 to 2 min |
+| "stool", bookstore | the default, or `START="0.4 -3 0"` | 10 of 10 in 0.5 to 2 min |
 | "glass door", bookstore | `START="0 3 1.57"` | 0 of 5 |
-| "wheelchair", hospital | the default | 8 of 10 in 1 to 2 min |
+| "wheelchair", hospital | the default | 10 of 12 in 1 to 2 min |
 | "wheelchair", hospital | `START="0 10 0"`, the lobby | 5 of 6 in 1 to 2 min |
 | "wheelchair", hospital | `START="-5 -14 -1.57"`, a far corridor | 0 of 2 in 7 min |
 | "blue chair", hospital | `START="0 10 0"` | 3 of 3 in 0.5 to 3 min |
-| "blue chair", then "wheelchair" | `START="0 10 0"` | 0 of 1: only the chair in 7 min |
+| "blue chair", then "wheelchair" | `START="0 10 0"` | 4 of 4 in 2 to 4 min |
 
 The three failures with the wheelchair from the first two starts were before the robot went back to where it had
 lost its goal. It never reported an arrival at the wrong place there. The detector limits what it can find: the
 glass door never scored more than 0.19. In still images from all over the two buildings, a vending machine and a
 toilet never reached the 0.15 that counts as seen, and a reception desk did only once.
+
+The floor of the hospital has holes, for example in the elevator shafts and around `y = 18`. A horizontal laser
+scanner does not see them, and neither does anything else here: in one drive the robot fell through.
 
 The hospital also contains 43 models by [Open Robotics](https://app.gazebosim.org/OpenRobotics) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Name them when you publish pictures of it.
@@ -107,12 +110,17 @@ OmniVLA-edge sometimes turns away from a goal that it was driving to, for exampl
 the way to a wheelchair. If a full turn does not bring it back into view, the robot first goes to where the
 goal was, before it looks elsewhere, and there too only a clear sight counts.
 
+It also has a closer look, from 1.7 m, where at least three sights that were too doubtful to follow agree on one
+place. In the hospital it had seen the wheelchair five times from 7 m, with scores of 0.15 to 0.30, and then
+searched elsewhere for 7 minutes. Often such a place is something else: counted over 148 recorded searches, 39 of
+94, nearly all of them the sofa while it looked for the bed. That costs a detour of a few metres.
+
 Drives in the house:
 
 | Goal, not in view from the start | Reached | Time |
 |---|---|---|
-| "bed" | 21 of 23 | 1 to 4 min |
-| "blue ball" | 19 of 19 | 1 to 3 min |
+| "bed" | 31 of 33 | 1 to 4 min |
+| "blue ball" | 21 of 21 | 1 to 3 min |
 | "refrigerator", from the bedroom side | 2 of 2 | 9 and 12 min |
 
 The refrigerator takes long because it never scores 0.45: the robot first looks everywhere else. With a
@@ -123,7 +131,7 @@ exploring, the robot sometimes stopped at a white sofa instead of the bed.
 `vla_task_sequencer_node` also names the later goals, and `vla_arrival_node` looks for them in the same images;
 for three goals instead of one that takes 2% longer. `vla_goal_search_node` remembers from where it saw each of
 them best. When such a goal comes and is not in view, the robot first goes back there, where a score of 0.15 is
-enough again. In 8 of 9 drives it reached "bed", "blue ball" and "refrigerator" in 4.5 to 7 minutes.
+enough again. In 10 of 11 drives it reached "bed", "blue ball" and "refrigerator" in 4.5 to 7 minutes.
 Without this it was still looking for the refrigerator after 10 minutes.
 
 - It needs `vla_detour_node` with Nav2, a laser scanner that sees all around, and odometry. Their time stamps
@@ -164,6 +172,7 @@ ros2 run vla_ros2 vla_arrival_node --ros-args \
   sight is near, scores at least 0.28 and 3.5 times as much as any sight further away, and is not where the
   robot arrived at another goal before. At 24 places in this house that served to check these numbers,
   it found 17 of 24 near goals and never took another object for one. The robot may then face away from the goal.
+  Away from where it began, the near sights must also be clear ones (0.45).
 - **The detector mixes up similar objects.** In this house a refrigerator close by also passes for a
   "wooden door".
 

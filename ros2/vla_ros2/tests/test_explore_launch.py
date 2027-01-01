@@ -204,11 +204,11 @@ class TestExplore(unittest.TestCase):
         # The policy turns away and loses it.
         self._until(lambda: self.status["explore"] is not None, text="ball")
         place = self.status["explore"]
-        self.assertAlmostEqual(place[0], 4.0, places=2)  # 1.3 m in front of it
+        self.assertAlmostEqual(place[0], 3.6, places=2)  # 1.7 m in front of it
         self.assertAlmostEqual(place[1], 2.0, places=2)
 
         # There it must see it clearly: it may have been something else.
-        self.at = (4.0, 2.0)
+        self.at = (3.6, 2.0)
         self.explored = {"place": place, "reached": True}
         self._until(lambda: self.status["state"] in ("looking", "turning"), text="ball")
         self.assertEqual(self.status["sure_score"], 0.45)
@@ -217,13 +217,28 @@ class TestExplore(unittest.TestCase):
         self.assertEqual(self.instructions, [])
 
         # It goes there only once.
-        self.distance = 1.6
+        self.distance = 1.7
         self._until(lambda: bool(self.instructions), score=0.5, text="ball")
         self.assertEqual(self.status["state"], "driving")
         self.assertEqual(self.status["sure_score"], 0.0)
         self.at = (2.0, 2.0)
         self._until(lambda: self.status["explore"] is not None, text="ball")
-        self.assertGreater(math.dist(self.status["explore"], (4.0, 2.0)), 0.5)
+        self.assertGreater(math.dist(self.status["explore"], (3.6, 2.0)), 0.5)
+
+    def test_goes_to_what_it_glimpsed_several_times(self) -> None:
+        # The first place may show a doubtful goal; that is another case.
+        self._until(lambda: self.status.get("explore") is not None, text="vase")
+        self.explored = {"place": self.status["explore"], "reached": True}
+        self._until(lambda: self.status["state"] in ("looking", "turning"), text="vase")
+        self.explored, self.distance = None, 4.3
+        seen = time.monotonic() + 0.5
+        self._until(lambda: time.monotonic() > seen, score=0.25, text="vase")
+        self._until(lambda: self.status["explore"] is not None, text="vase")
+        place = self.status["explore"]
+        self.assertAlmostEqual(place[0], 3.6, places=2)  # 1.7 m in front of it
+        self.assertAlmostEqual(place[1], 2.0, places=2)
+        self.assertEqual(self.status["sure_score"], 0.45)
+        self.assertNotIn("vase", [msg.text for msg in self.instructions])
 
     def test_first_looks_from_where_it_saw_the_goal_before(self) -> None:
         self.at = (1.0, 2.0)

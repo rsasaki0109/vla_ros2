@@ -35,6 +35,10 @@ All notable changes to `vla_ros2` are documented here.
 - `vla_goal_search_node` tries once more to get to where it saw a goal when Nav2 could not get there.
 - `vla_arrival_node` accepts a lower score from close by for an object that the robot has followed from afar.
 - The navigation demo also runs in a bookstore and a hospital: `WORLD=hospital ./scripts/run_navigation_demo.sh`.
+- `vla_goal_search_node` with `explore` has a closer look where several doubtful sights agree on one place, before
+  it explores further.
+- `vla_arrival_node` also asks for two clear sights after a look all around while the robot explores. It could
+  take a sofa for a bed there.
 - `vla_cpp`: Evo-1 GGUFs (`model: evo1`), checked in the LIBERO simulator through ROS 2
   (`libero_evo1.example.yaml`, `libero_ros2_bridge.py --binary-gripper`).
 - `vla_cpp`: `vision_gguf` encodes the images on OpenVINO (`[vla-cpp-openvino]`,

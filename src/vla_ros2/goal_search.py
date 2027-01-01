@@ -7,7 +7,10 @@ the robot. The checks come from ``vla_ros2.arrival``. When a full turn did not s
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
+
+from vla_ros2.detour import Pose
 
 
 @dataclass(frozen=True)
@@ -24,6 +27,42 @@ class GoalSearchConfig:
             raise ValueError("required_consecutive and look_first must be at least 1")
         if min(self.full_turn_sec, self.lost_sec, self.stale_check_sec) <= 0:
             raise ValueError("full_turn_sec, lost_sec and stale_check_sec must be positive")
+
+
+class Glimpses:
+    """Where the goal may be, from sights that were too doubtful to follow.
+
+    A detector that is wrong tends to be wrong here and there; several sights that put the object in
+    the same place are worth a look from close by.
+    """
+
+    def __init__(self, required: int = 3, same_object_m: float = 1.0) -> None:
+        self._required = required
+        self._same_m = same_object_m
+        self.clear()
+
+    def clear(self) -> None:
+        # For each object: how many sights, and the best one: score, robot, position of the object.
+        self._objects: list[tuple[int, float, Pose, tuple[float, float]]] = []
+
+    def add(self, score: float, robot: Pose, position: tuple[float, float]) -> None:
+        for i, (count, best, pose, at) in enumerate(self._objects):
+            if math.dist(at, position) <= self._same_m:
+                if score > best:
+                    best, pose, at = score, robot, position
+                self._objects[i] = (count + 1, best, pose, at)
+                return
+        self._objects.append((1, score, robot, position))
+
+    def take(self) -> tuple[float, Pose, tuple[float, float]] | None:
+        """The best object with enough sights, which is then forgotten."""
+
+        enough = [o for o in self._objects if o[0] >= self._required]
+        if not enough:
+            return None
+        chosen = max(enough, key=lambda o: o[1])
+        self._objects.remove(chosen)
+        return chosen[1:]
 
 
 class GoalSearch:
