@@ -203,6 +203,7 @@ start bridge "/opt/ros/jazzy/lib/ros_gz_bridge/parameter_bridge" \
   "/house/camera@sensor_msgs/msg/Image[gz.msgs.Image" \
   "/house/odom@nav_msgs/msg/Odometry[gz.msgs.Odometry" \
   "/house/scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan" \
+  "/house/floor_scan@sensor_msgs/msg/LaserScan[gz.msgs.LaserScan" \
   "/clock@rosgraph_msgs/msg/Clock[gz.msgs.Clock" \
   "/house/tf@tf2_msgs/msg/TFMessage[gz.msgs.Pose_V" \
   "/house/cmd_vel@geometry_msgs/msg/Twist]gz.msgs.Twist" \

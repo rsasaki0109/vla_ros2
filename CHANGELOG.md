@@ -39,6 +39,9 @@ All notable changes to `vla_ros2` are documented here.
   it explores further.
 - `vla_arrival_node` also asks for two clear sights after a look all around while the robot explores. It could
   take a sofa for a bed there.
+- `vla_obstacle_stop_node` with `floor_scan_topic` stops before a hole or a step down, which it sees with a second
+  laser scanner that is tilted towards the floor. The navigation demo has one. In the hospital, the ground below
+  the floor is there again.
 - `vla_cpp`: Evo-1 GGUFs (`model: evo1`), checked in the LIBERO simulator through ROS 2
   (`libero_evo1.example.yaml`, `libero_ros2_bridge.py --binary-gripper`).
 - `vla_cpp`: `vision_gguf` encodes the images on OpenVINO (`[vla-cpp-openvino]`,

@@ -68,21 +68,22 @@ was improved after failures in the hospital ([below](#finding-the-goal)).
 
 | Goal | Start | Reached |
 |---|---|---|
-| "stool", bookstore | the default, or `START="0.4 -3 0"` | 10 of 10 in 0.5 to 2 min |
+| "stool", bookstore | the default, or `START="0.4 -3 0"` | 11 of 11 in 0.5 to 2 min |
 | "glass door", bookstore | `START="0 3 1.57"` | 0 of 5 |
 | "wheelchair", hospital | the default | 10 of 12 in 1 to 2 min |
 | "wheelchair", hospital | `START="0 10 0"`, the lobby | 5 of 6 in 1 to 2 min |
 | "wheelchair", hospital | `START="-5 -14 -1.57"`, a far corridor | 0 of 2 in 7 min |
 | "blue chair", hospital | `START="0 10 0"` | 3 of 3 in 0.5 to 3 min |
-| "blue chair", then "wheelchair" | `START="0 10 0"` | 4 of 4 in 2 to 4 min |
+| "blue chair", then "wheelchair" | `START="0 10 0"` | 8 of 9 in 2 to 4 min |
 
 The three failures with the wheelchair from the first two starts were before the robot went back to where it had
-lost its goal. It never reported an arrival at the wrong place there. The detector limits what it can find: the
+lost its goal. In the chain, it once stood 0.9 m from the wheelchair and did not take that for an arrival. It
+never reported an arrival at the wrong place there. The detector limits what it can find: the
 glass door never scored more than 0.19. In still images from all over the two buildings, a vending machine and a
 toilet never reached the 0.15 that counts as seen, and a reception desk did only once.
 
-The floor of the hospital has holes, for example in the elevator shafts and around `y = 18`. A horizontal laser
-scanner does not see them, and neither does anything else here: in one drive the robot fell through.
+Two closets off a corridor of the hospital (`x = ±6`, `y = 18`) have no floor; the ground is 10 cm lower. The
+robot [stops before them](#where-the-floor-ends).
 
 The hospital also contains 43 models by [Open Robotics](https://app.gazebosim.org/OpenRobotics) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Name them when you publish pictures of it.
@@ -122,8 +123,8 @@ Drives in the house:
 
 | Goal, not in view from the start | Reached | Time |
 |---|---|---|
-| "bed" | 31 of 33 | 1 to 4 min |
-| "blue ball" | 21 of 21 | 1 to 3 min |
+| "bed" | 33 of 35 | 1 to 4 min |
+| "blue ball" | 22 of 22 | 1 to 3 min |
 | "refrigerator", from the bedroom side | 2 of 2 | 9 and 12 min |
 
 The refrigerator takes long because it never scores 0.45: the robot first looks everywhere else. With a
@@ -134,7 +135,7 @@ exploring, the robot sometimes stopped at a white sofa instead of the bed.
 `vla_task_sequencer_node` also names the later goals, and `vla_arrival_node` looks for them in the same images;
 for three goals instead of one that takes 2% longer. `vla_goal_search_node` remembers from where it saw each of
 them best. When such a goal comes and is not in view, the robot first goes back there, where a score of 0.15 is
-enough again. In 10 of 11 drives it reached "bed", "blue ball" and "refrigerator" in 4.5 to 7 minutes.
+enough again. In 11 of 12 drives it reached "bed", "blue ball" and "refrigerator" in 4.5 to 7 minutes.
 Without this it was still looking for the refrigerator after 10 minutes.
 
 - It needs `vla_detour_node` with Nav2, a laser scanner that sees all around, and odometry. Their time stamps
@@ -201,7 +202,8 @@ ros2 run vla_ros2 vla_obstacle_stop_node --ros-args \
 ```
 
 - **It is an aid, not a certified safety function.** Keep the emergency stop of the robot.
-- A planar scanner sees only what crosses its plane: no table top above it, no step down, often no glass.
+- A planar scanner sees only what crosses its plane: no table top above it, often no glass, and no step down
+  without the [second scanner](#where-the-floor-ends).
 - `robot_radius_m` is a circle around the whole robot, from its turning center. `deceleration` and
   `reaction_sec` are what your robot really reaches; measure them.
 - Set `scanner_pose` if the scanner is not in the middle of the robot, and `min_range_m` if it sees parts of
@@ -231,6 +233,41 @@ With such a cylinder walking up and down across its way through the house, the r
 - It has to see the other in time. What steps out from behind a corner right in front of it is too near already,
   and it does not find what is thinner than three beams.
 - The odometry and the scans need time stamps from the same clock.
+
+### Where the floor ends
+
+A horizontal scanner does not see a staircase that leads down. With `floor_scan_topic`, the node also takes the
+scan of a second scanner that is tilted towards the floor ahead. Where three beams or more, side by side, reach
+more than `max_drop_m` (5 cm) below the floor, or do not come back, the robot stops as it does before a wall.
+
+```bash
+  -p odom_topic:=/odom -p floor_scan_topic:=/floor_scan \
+  -p floor_scanner_pose:="[0.09, 0.0, 0.4, 0.0, 0.46]"   # x, y, height, yaw, tilt: metres and radians
+```
+
+The simulated robot was driven blindly at 0.1 to 0.5 m/s, straight, at an angle and in curves. So often it fell,
+or hung on the edge, as it mostly did in the hospital:
+
+| Drop | without `floor_scan_topic` | with it |
+|---|---|---|
+| The end of a floor | 15 of 18 | 0 of 18 |
+| The end of a floor, 10 cm deep | not driven | 0 of 18 |
+| A hole of 0.5 x 0.6 m | not driven | 0 of 18 |
+| The same, 10 cm deep | 9 of 18 | 0 of 18 |
+| The closets of the hospital | 14 of 16 | 0 of 16 |
+
+In the other drives it passed the drop or a wall stopped it. In ten drives to goals in the three buildings, the robot
+never took whole floor for a drop.
+
+- The scanner sees the floor only along one line, here 0.9 m ahead of the robot's middle. The node remembers the
+  drops that it saw, within 3 m, until it sees floor there. That is why it needs `odom_topic`.
+- **It does not see what is beside and behind the robot**, nor what was nearer than that line when it started.
+- The line must be further ahead than the robot needs to stop.
+- It takes the top of a ramp that leads down for a step if the floor falls by more than `max_drop_m` up to the
+  line.
+- Floor that does not reflect the laser, such as a black or shiny one, counts as missing. Without a fresh scan the
+  robot does not move.
+- It only stops: Nav2 does not know about the drop and may try to cross it again.
 
 ## Driving around obstacles
 

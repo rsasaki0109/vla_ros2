@@ -78,6 +78,7 @@ HOSPITAL_MODELS = {
 
 CAMERA_HEIGHT = 0.4
 LASER_HEIGHT = 0.22  # above the body; the thin mast is inside its shortest range
+FLOOR_LASER_TILT = 0.46  # at the camera, towards the floor 0.8 m ahead of it
 
 SYSTEMS = """
     <physics name="fast" type="ode">
@@ -164,6 +165,13 @@ def robot(x: float, y: float, yaw: float) -> str:
           <lidar><scan><horizontal><samples>360</samples><min_angle>-3.1416</min_angle>
             <max_angle>3.1241</max_angle></horizontal></scan>
             <range><min>0.18</min><max>8</max></range></lidar></sensor>
+        <sensor name="floor_laser" type="gpu_lidar">
+          <pose>0.09 0 {CAMERA_HEIGHT} 0 {FLOOR_LASER_TILT} 0</pose>
+          <topic>house/floor_scan</topic><gz_frame_id>base_link</gz_frame_id>
+          <update_rate>10</update_rate><always_on>1</always_on>
+          <lidar><scan><horizontal><samples>121</samples><min_angle>-1.0472</min_angle>
+            <max_angle>1.0472</max_angle></horizontal></scan>
+            <range><min>0.1</min><max>5</max></range></lidar></sensor>
       </link>{wheels}
       <plugin filename="gz-sim-diff-drive-system" name="gz::sim::systems::DiffDrive">
         <left_joint>left_joint</left_joint><right_joint>right_joint</right_joint>
@@ -196,6 +204,25 @@ SUN = """<light name="sun" type="directional"><cast_shadows>0</cast_shadows>
       <direction>-0.5 0.1 -0.9</direction></light>"""
 
 
+PLANE = "<plane><normal>0 0 1</normal><size>100 100</size></plane>"
+GROUND = rf"""<model name="ground"><static>true</static>\1<link name="link">
+      <collision name="c"><geometry>{PLANE}</geometry></collision>
+      {_visual("v", "0 0 0 0 0 0", PLANE, "0.5 0.5 0.5 1")}</link></model>"""
+
+
+def sills() -> str:
+    """Two doorsills in the hospital that one can see, but that would not carry the robot."""
+
+    shape = "<box><size>0.27 1.9 0.02</size></box>"
+    return "".join(
+        f"""
+    <model name="sill{x:+.0f}"><static>true</static><pose>{x} 18 -0.01 0 0 0</pose>
+      <link name="link"><collision name="c"><geometry>{shape}</geometry></collision></link>
+    </model>"""
+        for x in (-6.135, 6.135)
+    )
+
+
 def house(world: str) -> str:
     """The furnished building without the parts that Gazebo Sim cannot use."""
 
@@ -207,10 +234,11 @@ def house(world: str) -> str:
     # The same in the hospital. The files of the spotlight in the bookstore have other names.
     parts = r'<model name="[^"]*(Portrait|TV_|Spotlight)[^"]*">.*?</model>'
     world = re.sub(parts, "", world, flags=re.S)
-    # These two come with Gazebo Classic only; the buildings have floors.
+    # These two come with Gazebo Classic only. The ground is 0.1 m below the floor of the hospital,
+    # which has gaps.
     world = re.sub(r"<include>\s*<uri>model://sun</uri>\s*</include>", SUN, world)
-    ground = r"<include>\s*<uri>model://ground_plane</uri>.*?</include>"
-    world = re.sub(ground, "", world, flags=re.S)
+    ground = r"<include>\s*<uri>model://ground_plane</uri>\s*(<pose>.*?</pose>)\s*</include>"
+    world = re.sub(ground, GROUND, world, flags=re.S)
     world = re.sub(r'<world name="[^"]*">', '<world name="default">', world)
     world = world.replace("<shadows>1<", "<shadows>0<")
     # Shadows make software rendering several times slower.
@@ -266,6 +294,8 @@ def main() -> None:
     world = house((args.checkout / "worlds" / file).read_text(encoding="utf-8"))
     output = args.checkout / "house.sdf"
     models = robot(*(args.start or start)) + (box(*args.box) if args.box else "")
+    if args.world == "hospital":
+        models += sills()
     world = world.replace("</world>", models + "\n  </world>")
     output.write_text(world, encoding="utf-8")
     print(output)
