@@ -6,6 +6,9 @@ It passes the Twist on, slower or with no linear part when something is in the w
 when the scans or the commands stop. With ``odom_topic`` it also keeps further away from what moves,
 such as people, because it may come nearer while the robot brakes.
 
+With ``floor_scan_topic``, from a second scanner that is tilted towards the floor ahead, it also
+stops before a step down or a hole. This needs ``odom_topic``.
+
 This is an aid, not a certified safety function: a planar scanner sees only what crosses its plane,
 not a table top above it.
 """
@@ -26,6 +29,7 @@ from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String
 
 from vla_ros2.detour import PoseHistory
+from vla_ros2.floor_drop import FloorDrops, FloorScanner
 from vla_ros2.obstacle_stop import (
     MovingPoints,
     ObstacleStop,
@@ -56,6 +60,12 @@ class ObstacleStopNode(Node):
         self.declare_parameter("scanner_pose", [0.0, 0.0, 0.0])
         # Nearer than this it sees the robot itself. 0: only the range_min of the scan.
         self.declare_parameter("min_range_m", 0.0)
+        # Empty: the robot does not notice where the floor ends.
+        self.declare_parameter("floor_scan_topic", "")
+        # Where that scanner is: x, y, height (metres), yaw, and how far it is tilted downwards
+        # (radians). Required with floor_scan_topic.
+        self.declare_parameter("floor_scanner_pose", [0.0, 0.0, 0.0, 0.0, 0.0])
+        self.declare_parameter("max_drop_m", 0.05)  # that the robot can drive down
         self.declare_parameter("scan_timeout_sec", 0.5)
         self.declare_parameter("command_timeout_sec", 0.6)
         self.declare_parameter("publish_hz", 20.0)
@@ -78,6 +88,15 @@ class ObstacleStopNode(Node):
         self._scan_timeout = float(value("scan_timeout_sec"))
         self._command_timeout = float(value("command_timeout_sec"))
 
+        floor_topic = str(value("floor_scan_topic"))
+        self._drops: FloorDrops | None = None
+        if floor_topic:
+            if not str(value("odom_topic")):
+                raise ValueError("floor_scan_topic needs odom_topic")
+            scanner = FloorScanner(*(float(v) for v in value("floor_scanner_pose")))
+            self._drops = FloorDrops(scanner, max_drop_m=float(value("max_drop_m")))
+        self._floor_at = -math.inf
+
         self._poses = PoseHistory()
         self._finder = MovingPoints()
         self._moving: Points | None = None  # None: unknown
@@ -86,11 +105,16 @@ class ObstacleStopNode(Node):
         self._scan_at = 0.0
         self._command: Twist | None = None  # None: the robot was told to stop
         self._command_at = 0.0
+        self._drop_points = 0
         self._state = ""
 
         self.create_subscription(
             LaserScan, str(value("scan_topic")), self._scan_cb, qos_profile_sensor_data
         )
+        if floor_topic:
+            self.create_subscription(
+                LaserScan, floor_topic, self._floor_cb, qos_profile_sensor_data
+            )
         if str(value("odom_topic")):
             self.create_subscription(
                 Odometry,
@@ -121,6 +145,20 @@ class ObstacleStopNode(Node):
         ends = (msg.angle_min, msg.angle_min + msg.angle_increment * (len(ranges) - 1))
         self._seen = (min(ends) + self._mount[2], max(ends) + self._mount[2])
         self._scan_at = monotonic()
+
+    def _floor_cb(self, msg: LaserScan) -> None:
+        pose = self._poses.at(msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9)
+        if self._drops is None or pose is None:
+            return
+        self._drops.update(
+            pose,
+            np.asarray(msg.ranges, dtype=np.float64),
+            msg.angle_min,
+            msg.angle_increment,
+            msg.range_min,
+            msg.range_max,
+        )
+        self._floor_at = monotonic()
 
     def _find_moving(self, msg: LaserScan, ranges: np.ndarray, points: Points) -> Points | None:
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
@@ -157,6 +195,16 @@ class ObstacleStopNode(Node):
             self._cmd_vel_pub.publish(Twist())
             self._report("no_scan", math.inf)
             return
+        points = self._points
+        if self._drops is not None:
+            pose = self._poses.last
+            if pose is None or now - self._floor_at > self._scan_timeout:
+                self._cmd_vel_pub.publish(Twist())
+                self._report("no_floor_scan", math.inf)
+                return
+            drops = self._drops.points(pose)
+            self._drop_points = len(drops)
+            points = np.concatenate([points, drops])
         x, y, yaw_rate = command.linear.x, command.linear.y, command.angular.z
         out = Twist()
         out.angular.z = yaw_rate
@@ -165,7 +213,7 @@ class ObstacleStopNode(Node):
             self._cmd_vel_pub.publish(out)
             self._report("not_in_view", math.inf)
             return
-        limited = self._stop.limit(self._points, x, y, yaw_rate, self._moving)
+        limited = self._stop.limit(points, x, y, yaw_rate, self._moving)
         out.linear.x, out.linear.y = limited.linear_x, limited.linear_y
         self._cmd_vel_pub.publish(out)
         left = math.hypot(limited.linear_x, limited.linear_y)
@@ -182,7 +230,7 @@ class ObstacleStopNode(Node):
         if state != self._state:
             log = self.get_logger()
             text = f"{self._state or 'start'} -> {state}"
-            if state in {"no_scan", "not_in_view", "blocked"}:
+            if state in {"no_scan", "no_floor_scan", "not_in_view", "blocked"}:
                 log.warning(text)
             else:
                 log.info(text)
@@ -192,6 +240,8 @@ class ObstacleStopNode(Node):
             "free_m": None if math.isinf(free_m) else round(free_m, 2),
             # How many scan points move; null without odometry.
             "moving_points": None if self._moving is None else len(self._moving),
+            # In how many places nearby the floor is missing; null without floor_scan_topic.
+            "drop_points": None if self._drops is None else self._drop_points,
         }
         self._status_pub.publish(String(data=json.dumps(status)))
 

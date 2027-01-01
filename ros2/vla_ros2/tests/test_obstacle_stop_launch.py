@@ -38,6 +38,22 @@ def generate_test_description() -> launch.LaunchDescription:
                     {"robot_radius_m": 0.2, "scan_timeout_sec": 0.4, "odom_topic": "/odom"}
                 ],
             ),
+            Node(
+                package="vla_ros2",
+                executable="vla_obstacle_stop_node",
+                name="floor_stop",
+                parameters=[
+                    {
+                        "robot_radius_m": 0.2,
+                        "odom_topic": "/odom",
+                        "floor_scan_topic": "/floor_scan",
+                        "floor_scanner_pose": [0.1, 0.0, 0.4, 0.0, 0.5],
+                        "input_topic": "/floor/cmd_vel_raw",
+                        "cmd_vel_topic": "/floor/cmd_vel",
+                        "status_topic": "/floor/status",
+                    }
+                ],
+            ),
             launch_testing.actions.ReadyToTest(),
         ]
     )
@@ -155,3 +171,53 @@ class TestObstacleStop(unittest.TestCase):
             rclpy.spin_once(self.node, timeout_sec=0.05)
         self.assertIn("slowing", self.states)
         self.assertGreater(self.moving[-1], 0)
+
+    def test_stops_where_the_floor_ends(self) -> None:
+        states: list[dict[str, object]] = []
+        out: list[Twist] = []
+        self.node.create_subscription(
+            String, "/floor/status", lambda m: states.append(json.loads(m.data)), status_qos(10)
+        )
+        self.node.create_subscription(Twist, "/floor/cmd_vel", out.append, 10)
+        commands = self.node.create_publisher(Twist, "/floor/cmd_vel_raw", 10)
+        floor_pub = self.node.create_publisher(LaserScan, "/floor_scan", qos_profile_sensor_data)
+        scan = LaserScan(range_min=0.1, range_max=8.0, angle_min=-math.pi)
+        scan.angle_increment = math.pi / 90
+        scan.ranges = [5.0] * 181
+        floor = LaserScan(range_min=0.1, range_max=5.0, angle_min=-1.0, angle_increment=0.02)
+        command = Twist()
+        command.linear.x, command.angular.z = 0.3, 0.1
+        x = 0.0
+
+        def until(state: str, *, floor_ends: float | None) -> Twist:
+            states.clear()
+            deadline = time.monotonic() + 15.0
+            while time.monotonic() < deadline and [s["state"] for s in states[-3:]] != [state] * 3:
+                odom = Odometry()
+                odom.pose.pose.position.x = x
+                odom.pose.pose.orientation.w = 1.0
+                stamp = self.node.get_clock().now().to_msg()
+                scan.header.stamp = floor.header.stamp = odom.header.stamp = stamp
+                self.odom_pub.publish(odom)
+                self.scan_pub.publish(scan)
+                if floor_ends is not None:
+                    line = x + 0.1 + 0.4 / math.tan(0.5)
+                    down = [math.cos(-1.0 + 0.02 * i) * math.sin(0.5) for i in range(101)]
+                    floor.ranges = [0.4 / d if line < floor_ends else math.inf for d in down]
+                    floor_pub.publish(floor)
+                commands.publish(command)
+                rclpy.spin_once(self.node, timeout_sec=0.05)
+            self.assertEqual([s["state"] for s in states[-3:]], [state] * 3)
+            return out[-1]
+
+        stopped = until("no_floor_scan", floor_ends=None)
+        self.assertEqual((stopped.linear.x, stopped.angular.z), (0.0, 0.0))
+        self.assertAlmostEqual(until("clear", floor_ends=0.8).linear.x, 0.3)
+        # The scanner sees past the edge from here on; the robot has to remember it.
+        x = 0.1
+        until("clear", floor_ends=0.8)
+        self.assertGreater(states[-1]["drop_points"], 3)
+        x = 0.7
+        stopped = until("blocked", floor_ends=0.8)
+        self.assertEqual(stopped.linear.x, 0.0)
+        self.assertAlmostEqual(stopped.angular.z, 0.1)  # may turn away
