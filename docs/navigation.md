@@ -44,7 +44,7 @@ drives; once it drove past a chair and lost it.
 
 With `odom_topic` for `vla_arrival_node` (see below), it reached every goal in 11 of 11 drives, 30 goals in all.
 Four of them began right in front of a goal, or of something that passes for one.
-Since then there was one wrong arrival: beside the wooden door it took something near for the refrigerator.
+Later it once took a white cabinet beside the wooden door for the refrigerator; the check is stricter since.
 
 - `BOX="5.0 -2.35"` puts a box in the way: the robot stops 8 cm in front of it, and Nav2 drives around it.
 - `"bed"` and `"blue ball"` are not in view from the start: the robot looks for them in the other rooms.
@@ -115,9 +115,9 @@ ros2 run vla_ros2 vla_arrival_node --ros-args \
 - The robot must have seen the object further away: twice clearly, or doubtfully and then coming nearer
   without a jump. What is already near when the instruction comes is often the previous goal.
 - With `odom_topic`, something near from the start counts after the robot has looked all around: when the best
-  sight is near, scores at least 0.28 and three times as much as any sight further away, and is not where the
-  robot arrived at another goal before. At 24 places in this house that were not used to choose these numbers,
-  it found 19 of 24 near goals and never took another object for one. The robot may then face away from the goal.
+  sight is near, scores at least 0.28 and 3.5 times as much as any sight further away, and is not where the
+  robot arrived at another goal before. At 24 places in this house that served to check these numbers,
+  it found 17 of 24 near goals and never took another object for one. The robot may then face away from the goal.
 - **The detector mixes up similar objects.** In this house a refrigerator close by also passes for a
   "wooden door".
 
