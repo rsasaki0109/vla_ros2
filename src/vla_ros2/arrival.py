@@ -69,6 +69,10 @@ class ArrivalConfig:
     maybe_score: float = 0.1
     max_step_m: float = 1.0  # between two checks that follow the same object
     required_consecutive: int = 2
+    # Seen this often in a row without a jump, and from this much further away, it is the object
+    # that the robot has come to, also if it scores only maybe_score from close by.
+    tracked_checks: int = 5
+    tracked_m: float = 2.0
     # For something near from the start, which needs the pose of the robot: see NearFromStart.
     near_start_score: float = 0.28
     near_start_ratio: float = 3.5  # to the best sight further away
@@ -154,6 +158,8 @@ class ArrivalJudge:
         self.consecutive = 0
         self._far = 0  # checks in a row that saw it further away
         self._followed = 0  # the same, counting also what is only perhaps the object
+        self._tracked = 0  # checks in a row that may have seen the same object, near ones too
+        self._tracked_from = 0.0  # how far away that was at first
         self._missed = 0  # checks since then; one does not matter
         self._last_m = math.inf
         self._sure = 0  # sights since it came into view that scored enough
@@ -185,6 +191,8 @@ class ArrivalJudge:
             self.config.near_m <= distance_m < math.inf
         )
         near = self.seen and distance_m < self.config.near_m
+        if not near and self._is_tracked(score, distance_m, sure_score):
+            near = self.seen = True
         if self.arrived:
             return near
         # It stopped beside what it doubted, or has passed it: that was no approach.
@@ -201,12 +209,16 @@ class ArrivalJudge:
             self.phase = "approaching"
         if self.seen or self.maybe:
             self._followed = (self._followed + 1 if steady else 1) if self.maybe else 0
+            self._tracked = self._tracked + 1 if steady else 1
+            if self._tracked == 1:
+                self._tracked_from = distance_m
             self._missed, self._last_m = 0, distance_m
             self._sure += score >= sure_score
         else:
             self._missed += 1
             if self._missed > 1:
                 self._followed, self._last_m, self._sure = 0, math.inf, 0
+                self._tracked = 0
         self.consecutive = self.consecutive + 1 if near and self.phase == "approaching" else 0
         if self.consecutive >= self.config.required_consecutive:
             if sure_score <= 0 or self._sure >= self.config.required_consecutive:
@@ -219,6 +231,20 @@ class ArrivalJudge:
             if self.arrived and near:
                 self._near_start.reached(object_position(pose, distance_m, bearing))
         return near
+
+    def _is_tracked(self, score: float, distance_m: float, sure_score: float) -> bool:
+        """Whether a doubtful sight from close by is of what the robot has come to."""
+
+        config = self.config
+        return (
+            sure_score <= 0
+            and self.phase == "approaching"
+            and score >= config.maybe_score
+            and config.min_m <= distance_m < config.near_m
+            and abs(distance_m - self._last_m) <= config.max_step_m
+            and self._tracked >= config.tracked_checks
+            and self._tracked_from - distance_m >= config.tracked_m
+        )
 
 
 class OwlVitDetector:

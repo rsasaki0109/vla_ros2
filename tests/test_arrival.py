@@ -121,6 +121,30 @@ def test_follows_an_object_with_low_scores_until_it_is_near() -> None:
     assert not _arrives(*way, lost, lost, (0.2, 1.3), (0.2, 1.1))
 
 
+def test_what_it_followed_from_afar_may_score_less_from_close_by() -> None:
+    # Scores of a refrigerator in the simulated house; the robot drove past it.
+    way = [
+        (0.22, 5.8),
+        (0.15, 5.1),
+        (0.24, 4.6),
+        (0.20, 3.6),
+        (0.27, 3.4),
+        (0.17, 2.6),
+        (0.15, 1.7),
+    ]
+    near = [(0.18, 1.2), (0.14, 0.8)]
+    assert _arrives(*way, *near)
+    assert _arrives(*way[:4], (0.02, 9.0), *way[4:], *near)  # one miss does not matter
+    assert not _arrives(*way, (0.18, 1.2), (0.09, 0.8))  # too doubtful
+    assert not _arrives(*way[-2:], *near)  # not for long
+    assert not _arrives(*[(0.2, 2.2)] * 6, *near)  # not from afar
+    assert not _arrives(*way[:5], *near)  # a jump: something else
+    judge = ArrivalJudge()
+    for score, distance in [*way, *near]:  # only passing by
+        judge.update(score, distance, sure_score=0.45)
+    assert not judge.arrived
+
+
 def test_passing_something_similar_is_not_an_arrival() -> None:
     # Scores from the simulated house: a white sofa, and the bed.
     sofa = [(0.17, 2.7), (0.31, 2.1), (0.21, 2.0), (0.31, 1.7), (0.41, 1.4), (0.46, 1.2)]
