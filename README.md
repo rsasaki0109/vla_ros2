@@ -19,6 +19,16 @@ inference on a CPU. A second model finds each goal in the image. When a look aro
 takes the robot to where it has not looked yet; OmniVLA-edge drives to the goal once it is in view. A real
 run, rendered again at 2 and 10 times the speed. [Try it, also with obstacles](docs/navigation.md).</sub>
 
+**The same robot in a hospital** – "blue chair", then "wheelchair"
+
+![The robot drives to a row of blue chairs in a hospital lobby, looks around, passes two visitors and finds a wheelchair beside the reception desk](docs/assets/hospital_navigation.webp)
+
+<sub>The robot stops at the first chair, does not see a wheelchair and looks elsewhere; from there, a faint sight
+of one 7 m away leads it to the goal. Also a real run, rendered again. The
+[hospital](https://github.com/aws-robotics/aws-robomaker-hospital-world) is by AWS RoboMaker, with models by
+[Open Robotics](https://app.gazebosim.org/OpenRobotics) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+[Try it](docs/navigation.md#in-a-bookstore-and-a-hospital).</sub>
+
 [![CI](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml/badge.svg)](https://github.com/rsasaki0109/vla_ros2/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue)](pyproject.toml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)

@@ -61,7 +61,10 @@ Later it once took a white cabinet beside the wooden door for the refrigerator; 
 `WORLD=bookstore` and `WORLD=hospital` take the robot to AWS RoboMaker's
 [bookstore](https://github.com/aws-robotics/aws-robomaker-bookstore-world/tree/ros2) and
 [hospital](https://github.com/aws-robotics/aws-robomaker-hospital-world/tree/ros2). Every threshold on this page
-was chosen in the house, and none was changed for them:
+was chosen in the house, and none was changed for them. What the robot does about doubtful sights and lost goals
+was improved after failures in the hospital ([below](#finding-the-goal)).
+
+![The robot drives to a blue chair in the hospital and then finds a wheelchair](assets/hospital_navigation.webp)
 
 | Goal | Start | Reached |
 |---|---|---|
@@ -284,4 +287,5 @@ original code. Goals given as an image or a pose are not supported.
 ## Record a video
 
 `--save run.json` keeps the path and the predicted waypoints, and
-[`record_navigation.py`](../scripts/record_navigation.py) renders them afterwards.
+[`record_navigation.py`](../scripts/record_navigation.py) renders them afterwards. `--behind` follows the robot
+from behind, as in the hospital; the default looks down from above.

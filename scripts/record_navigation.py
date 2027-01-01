@@ -9,7 +9,8 @@
 Gazebo renders the recorded poses again, from above and from the robot's own camera. The dots are
 the first seven waypoints that the policy predicted. Looking for a goal passes faster than driving
 to it. If the run had a box (``BOX``), the house must still have it; the demo script writes it into
-the house. Only a run that reached every goal is accepted.
+the house. Only a run that reached every goal is accepted. The video of the hospital was made with
+``--house models/hospital_world --behind``.
 """
 
 from __future__ import annotations
@@ -37,6 +38,11 @@ CHASE_FOV = 1.05
 CHASE_NEAR = 2.2  # leaves out the lamps between the camera and the robot
 # Above and behind the robot, always looking in the same direction: metres back, metres up, pitch.
 CHASE = (2.8, 2.8, 0.7)
+# With --behind: lower, and looking in the direction of the last TRAVEL_M that the robot drove. To
+# look ahead instead would turn the camera too early, behind the object that the robot has reached.
+BEHIND = (3.2, 1.7, 0.33)
+BEHIND_NEAR = 2.6  # just short of the floor at the bottom of the image
+TRAVEL_M, SMOOTH_SEC = 1.5, 0.6  # seconds of the video
 MAP_FOV, MAP_SIZE, MAP_MARGIN = 0.88, 560, 2.3  # metres around the path
 CAPTIONS = {
     "looking": "looking",
@@ -60,7 +66,7 @@ def _camera(name: str, width: int, height: int, fov: float, near: float = 0.05) 
     )
 
 
-def replay_world(world: str) -> str:
+def replay_world(world: str, chase_near: float) -> str:
     """The same house with a robot that does not drive but is moved to the recorded poses."""
 
     step = "<max_step_size>0.05</max_step_size>"
@@ -69,7 +75,7 @@ def replay_world(world: str) -> str:
     robot = re.sub(r"<plugin.*?</plugin>", "", robot, flags=re.S)
     robot = re.sub(r"<sensor.*?</sensor>", "", robot, flags=re.S)
     robot = robot.replace("</world>", "").replace("</sdf>", "")
-    cameras = _camera("chase", 2 * WIDTH, 2 * HEIGHT, CHASE_FOV, CHASE_NEAR) + _camera(
+    cameras = _camera("chase", 2 * WIDTH, 2 * HEIGHT, CHASE_FOV, chase_near) + _camera(
         "front", 256, 256, 1.9
     )
     cameras += _camera("map", 2 * MAP_SIZE, 2 * MAP_SIZE, MAP_FOV)
@@ -346,7 +352,12 @@ def load(path: Path) -> list[dict[str, Any]]:
 
 
 def draw_plan(
-    image: Image.Image, leg: dict[str, Any], now: float, eye: np.ndarray, robot: np.ndarray
+    image: Image.Image,
+    leg: dict[str, Any],
+    now: float,
+    eye: np.ndarray,
+    view: tuple[float, float],
+    robot: np.ndarray,
 ) -> None:
     plan = latest(leg["plans"], now)
     if plan is None or now - plan["time"] > 1.0:
@@ -358,7 +369,7 @@ def draw_plan(
     floor = np.array(plan["waypoints"][:7]) @ np.array([[c, s], [-s, c]]) + (x, y)
     ahead = (floor - robot[:2]) @ (np.cos(robot[2]), np.sin(robot[2])) > 0.2
     points = np.column_stack([floor[ahead], np.full(ahead.sum(), 0.01)])
-    draw_line(image, project(points, eye, CHASE[2], 0.0), leg["color"], 9)
+    draw_line(image, project(points, eye, *view), leg["color"], 9)
 
 
 def draw_goals(frame: Image.Image, legs: list[dict[str, Any]], number: int, now: float) -> None:
@@ -382,7 +393,25 @@ def draw_goals(frame: Image.Image, legs: list[dict[str, Any]], number: int, now:
     draw.text((52, 26 + 34 * number + 28), text, font=font(14, False), fill=WHITE)
 
 
-def frames(gazebo: Gazebo, legs: list[dict[str, Any]], limit: int | None) -> Any:
+def travel_directions(path: np.ndarray, times: list[float]) -> np.ndarray:
+    """For each frame the smoothed direction in which the robot came; turning is left out."""
+
+    points = path[:, 1:3]
+    driven = np.append(0.0, np.cumsum(np.hypot(*np.diff(points, axis=0).T)))
+    # At first there is no such point; take the first direction.
+    at = np.maximum(np.interp(times, path[:, 0], driven), TRAVEL_M)
+    before, here = (
+        np.stack([np.interp(d, driven, points[:, i]) for i in (0, 1)], 1)
+        for d in (at - TRAVEL_M, at)
+    )
+    yaw = np.unwrap(np.arctan2(*(here - before).T[::-1]))
+    reach = int(3 * SMOOTH_SEC * FPS)
+    weights = np.exp(-0.5 * (np.arange(-reach, reach + 1) / (SMOOTH_SEC * FPS)) ** 2)
+    smooth = np.convolve(np.pad(yaw, reach, mode="edge"), weights / weights.sum(), mode="valid")
+    return np.asarray(smooth)
+
+
+def frames(gazebo: Gazebo, legs: list[dict[str, Any]], limit: int | None, behind: bool) -> Any:
     path = np.concatenate([leg["path"] for leg in legs])
     area = map_area(path)
     gazebo.place("map", area, np.pi / 2, 0.0)
@@ -395,22 +424,23 @@ def frames(gazebo: Gazebo, legs: list[dict[str, Any]], limit: int | None) -> Any
         speeds.append(FAST if searches(leg, times[-1]) else SPEED)
         times.append(times[-1] + speeds[-1] / FPS)
     times, speeds = times[:-1], speeds[:-1]
+    back, height, pitch = BEHIND if behind else CHASE
+    views = travel_directions(path, times) if behind else np.zeros(len(times))
     if limit:
         step = max(1, len(times) // limit)
-        times, speeds = times[::step], speeds[::step]
-    for now, speed in zip(times, speeds, strict=True):
+        times, speeds, views = times[::step], speeds[::step], views[::step]
+    for now, speed, view in zip(times, speeds, views, strict=True):
         number = next(i for i, leg in enumerate(legs) if now < leg["end"])
         leg = legs[number]
         x, y, yaw = (np.interp(now, path[:, 0], path[:, i]) for i in (1, 2, 3))
-        back, height, pitch = CHASE
-        eye = np.array([x - back, y, height])
+        eye = np.array([x - back * np.cos(view), y - back * np.sin(view), height])
         gazebo.place("robot", (x, y, 0.0), 0.0, yaw)
-        gazebo.place("chase", tuple(eye), pitch, 0.0)
+        gazebo.place("chase", tuple(eye), pitch, view)
         front = (x + 0.09 * np.cos(yaw), y + 0.09 * np.sin(yaw), CAMERA_HEIGHT)
         gazebo.place("front", front, 0.0, yaw)
         chase, camera = gazebo.render("chase", "front")
         if not nav2_drives(leg, now):
-            draw_plan(chase, leg, now, eye, np.array([x, y, yaw]))
+            draw_plan(chase, leg, now, eye, (pitch, view), np.array([x, y, yaw]))
         frame = chase.resize((WIDTH, HEIGHT), Image.Resampling.LANCZOS)
         draw_goals(frame, legs, number, now)
         draw_driver(frame, leg, now)
@@ -451,15 +481,18 @@ def main() -> None:
     parser.add_argument("--house", type=Path, default=Path("models/small_house_world"))
     parser.add_argument("--output", type=Path, default=Path("house_navigation.webp"))
     parser.add_argument("--quality", type=int, default=45)
+    parser.add_argument("--behind", action="store_true", help="follow from behind, not above")
     parser.add_argument("--frames", type=int, help="only about this many, for a quick look")
     args = parser.parse_args()
     legs = load(args.run)
     with tempfile.TemporaryDirectory() as directory:
         world = Path(directory) / "replay.sdf"
-        world.write_text(replay_world((args.house / "house.sdf").read_text(encoding="utf-8")))
+        near = BEHIND_NEAR if args.behind else CHASE_NEAR
+        text = (args.house / "house.sdf").read_text(encoding="utf-8")
+        world.write_text(replay_world(text, near), encoding="utf-8")
         gazebo = Gazebo(world, args.house / "models")
         try:
-            images = list(frames(gazebo, legs, args.frames))
+            images = list(frames(gazebo, legs, args.frames, args.behind))
         finally:
             gazebo.close()
     images[0].save(
