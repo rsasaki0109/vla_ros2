@@ -72,6 +72,8 @@ class TestDetour(unittest.TestCase):
         self.state = self.dry_state = ""
         self.requests: list[tuple[float, float]] = []
         self.finish = self.canceled = False
+        self.explore: list[float] | None = None
+        self.explored: dict | None = None
         create = self.node.create_subscription
         create(Twist, "/cmd_vel_raw", lambda msg: self.out.append(msg.linear.x), 10)
         create(String, "/vla/detour", self._state_cb, status_qos(10))
@@ -80,6 +82,7 @@ class TestDetour(unittest.TestCase):
         self.goal_pub = publisher(VLAInstruction, "/vla/goal", instruction_qos(10))
         self.check_pub = publisher(VLATaskStatus, "/vla/task_status", status_qos(10))
         self.obstacle_pub = publisher(String, "/vla/obstacle_stop", status_qos(10))
+        self.search_pub = publisher(String, "/vla/search_status", status_qos(10))
         self.odom_pub = publisher(Odometry, "/odom", 10)
         self.policy_pub = publisher(Twist, "/cmd_vel_policy", 10)
         self.nav_pub = publisher(Twist, "/cmd_vel_nav", 10)
@@ -100,7 +103,8 @@ class TestDetour(unittest.TestCase):
         rclpy.shutdown()
 
     def _state_cb(self, msg: String) -> None:
-        self.state = json.loads(msg.data)["state"]
+        status = json.loads(msg.data)
+        self.state, self.explored = status["state"], status["explored"]
 
     def _dry_state_cb(self, msg: String) -> None:
         self.dry_state = json.loads(msg.data)["state"]
@@ -141,6 +145,7 @@ class TestDetour(unittest.TestCase):
             )
             state = "blocked" if blocked else "clear"
             self.obstacle_pub.publish(String(data=json.dumps({"state": state})))
+            self.search_pub.publish(String(data=json.dumps({"explore": self.explore})))
             for publisher, speed in ((self.policy_pub, 0.1), (self.nav_pub, 0.2)):
                 twist = Twist()
                 twist.linear.x = speed
@@ -184,3 +189,24 @@ class TestDetour(unittest.TestCase):
         self._until(lambda: len(self.requests) == 3 and self._last(0.2), blocked=True, text="chair")
         self._until(lambda: self.canceled and self._last(0.1), blocked=False, text="sofa")
         self.assertEqual(self.dry_state, "policy")
+
+    def test_explores(self) -> None:
+        """Nav2 drives to where vla_goal_search_node wants to look around, without being stuck."""
+
+        self._until(lambda: self._last(0.1), blocked=False, text="bed")
+        self.explore = [4.0, 2.0]
+        self._until(lambda: len(self.requests) == 1 and self._last(0.2), blocked=False, text="bed")
+        self.assertEqual(self.requests, [(4.0, 2.0)])
+        self.assertEqual(self.state, "exploring")
+        self.finish = True
+        self._until(lambda: self._last(0.1), blocked=False, text="bed")
+        self.assertEqual(self.explored, {"place": [4.0, 2.0], "reached": True})
+
+        # The goal came into view on the way to the next place.
+        self.finish = False
+        self.explore = [5.0, 2.0]
+        self._until(lambda: len(self.requests) == 2 and self._last(0.2), blocked=False, text="bed")
+        self.explore = None
+        self._until(lambda: self.canceled and self._last(0.1), blocked=False, text="bed")
+        self.assertEqual(self.explored, {"place": [5.0, 2.0], "reached": False})
+        self.assertNotEqual(self.dry_state, "exploring")

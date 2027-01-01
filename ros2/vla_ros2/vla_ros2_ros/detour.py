@@ -7,6 +7,7 @@
 The policy drives as long as it gets on. When ``vla_obstacle_stop_node`` stops it and it stays
 there, this node sends Nav2 to where ``vla_arrival_node`` last saw the goal, and passes on Nav2's
 velocity instead.
+It also sends Nav2 to where ``vla_goal_search_node`` wants to look around next.
 With ``dry_run`` (the default) it only reports that the policy is stuck.
 """
 
@@ -43,6 +44,7 @@ class DetourNode(Node):
         self.declare_parameter("goal_topic", "/vla/goal")
         self.declare_parameter("task_status_topic", "/vla/task_status")
         self.declare_parameter("obstacle_status_topic", "/vla/obstacle_stop")
+        self.declare_parameter("search_status_topic", "/vla/search_status")
         self.declare_parameter("odom_topic", "/odom")
         self.declare_parameter("detour_status_topic", "/vla/detour")
         self.declare_parameter("navigate_action", "/navigate_to_pose")
@@ -77,6 +79,10 @@ class DetourNode(Node):
         self._arrived = False
         self._target: tuple[float, float] | None = None
         self._blocked = False
+        self._explore: list[float] | None = None  # the place that vla_goal_search_node wants
+        self._explore_at = -math.inf
+        self._exploring: list[float] | None = None  # the place that Nav2 drives to
+        self._explored: dict[str, Any] | None = None  # the last one, and whether it got there
         # Counts detours, so that answers about an earlier one are ignored.
         self._detour = 0
         self._active = False
@@ -92,6 +98,9 @@ class DetourNode(Node):
         )
         self.create_subscription(
             String, str(value("obstacle_status_topic")), self._obstacle_cb, status_qos(10)
+        )
+        self.create_subscription(
+            String, str(value("search_status_topic")), self._search_cb, status_qos(10)
         )
         self.create_subscription(Odometry, str(value("odom_topic")), self._odom_cb, 10)
         self.create_subscription(
@@ -119,6 +128,7 @@ class DetourNode(Node):
             self._goal = goal
             self._target = None
             self._arrived = False
+            self._explore = self._explored = None
             self._stuck.reset()
         self._goal_at = monotonic()
 
@@ -149,6 +159,10 @@ class DetourNode(Node):
     def _obstacle_cb(self, msg: String) -> None:
         self._blocked = json.loads(msg.data).get("state") == "blocked"
 
+    def _search_cb(self, msg: String) -> None:
+        self._explore = json.loads(msg.data).get("explore")
+        self._explore_at = monotonic()
+
     def _odom_cb(self, msg: Odometry) -> None:
         self._poses.add(odometry_to_pose(msg))
         self._frame = msg.header.frame_id or self._frame
@@ -160,17 +174,39 @@ class DetourNode(Node):
         if self._active:
             if not has_goal:
                 self._end("no goal any more")
+            elif self._exploring is not None and self._explore != self._exploring:
+                self._end("not exploring any more")
             elif now - self._started_at > self._timeout:
                 self._end("took too long")
             elif self._backing_from is not None and pose is not None:
                 self._back_off(self._backing_from, pose, now)
+        elif (
+            self._explore is not None
+            and now - self._explore_at < 1.0
+            and (self._explored is None or self._explored["place"] != self._explore)
+            and not self._dry_run
+            and pose is not None
+            and has_goal
+            and self._navigate.server_is_ready()
+        ):
+            self._exploring = self._explore
+            self._begin()
+            self._ask_nav2(pose)
         stuck = False
         if pose is not None and has_goal and not self._arrived and not self._active:
             stuck = self._stuck.update(now, self._blocked, pose)
             if stuck and self._target is not None and not self._dry_run:
                 self._start(pose)
-        state = "detour" if self._active else "stuck" if stuck else "policy"
-        status = {"state": state, "detours": self._detour, "target": self._target}
+        state = "stuck" if stuck else "policy"
+        if self._active:
+            state = "detour" if self._exploring is None else "exploring"
+        status = {
+            "state": state,
+            "detours": self._detour,
+            "target": self._target,
+            "exploring": self._exploring,
+            "explored": self._explored,
+        }
         self._status_pub.publish(String(data=json.dumps(status)))
 
     def _start(self, pose: Pose) -> None:
@@ -178,10 +214,13 @@ class DetourNode(Node):
         if not self._navigate.server_is_ready():
             self.get_logger().warning("stuck, but Nav2 is not ready", throttle_duration_sec=10.0)
             return
+        self._begin()
+        self._backing_from = pose
+
+    def _begin(self) -> None:
         self._detour += 1
         self._active = True
         self._started_at = self._backing_at = monotonic()
-        self._backing_from = pose
         self._failures = 0
 
     def _back_off(self, start: Pose, pose: Pose, now: float) -> None:
@@ -196,13 +235,19 @@ class DetourNode(Node):
             return
         self._cmd_vel_pub.publish(back)
         self._backing_from = None
-        if self._target is not None:
-            self._ask_nav2(pose, self._target)
+        self._ask_nav2(pose)
 
-    def _ask_nav2(self, pose: Pose, target: tuple[float, float]) -> None:
+    def _ask_nav2(self, pose: Pose) -> None:
         detour = self._detour
-        x, y, yaw = stand_off(pose, target, self._stand_off_m)
-        self.get_logger().info(f"stuck: Nav2 drives to ({x:.2f}, {y:.2f}) in {self._frame}")
+        if self._exploring is not None:
+            why, (x, y) = "exploring", self._exploring
+            yaw = math.atan2(y - pose.y, x - pose.x)
+        elif self._target is not None:
+            why = "stuck"
+            x, y, yaw = stand_off(pose, self._target, self._stand_off_m)
+        else:
+            return
+        self.get_logger().info(f"{why}: Nav2 drives to ({x:.2f}, {y:.2f}) in {self._frame}")
         request = NavigateToPose.Goal()
         request.pose.header.frame_id = self._frame  # no stamp: the latest transform
         request.pose.pose.position.x, request.pose.pose.position.y = x, y
@@ -232,7 +277,9 @@ class DetourNode(Node):
                 self._end("done")
                 return
             self._failures += 1
-            if self._failures > self._retries:
+            # Elsewhere may be easier to get to, and it is not stuck in front of anything.
+            retries = self._retries if self._exploring is None else min(1, self._retries)
+            if self._failures > retries:
                 self._end("Nav2 failed")
                 return
             self.get_logger().info("Nav2 failed; trying again")
@@ -246,6 +293,9 @@ class DetourNode(Node):
             return
         self._active = False
         self._backing_from = None
+        if self._exploring is not None:
+            self._explored = {"place": self._exploring, "reached": reason == "done"}
+            self._exploring = None
         if self._handle is not None:
             self._handle.cancel_goal_async()
             self._handle = None
