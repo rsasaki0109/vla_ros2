@@ -74,8 +74,9 @@ was chosen in the house, and none was changed for them:
 | "blue chair", then "wheelchair" | `START="0 10 0"` | 0 of 1: only the chair in 7 min |
 
 The three failures with the wheelchair from the first two starts were before the robot went back to where it had
-lost its goal. It never reported an arrival at the wrong place there. The detector limits what it can find: a glass door scores
-at most 0.19, and a vending machine, a reception desk or a toilet less.
+lost its goal. It never reported an arrival at the wrong place there. The detector limits what it can find: the
+glass door never scored more than 0.19. In still images from all over the two buildings, a vending machine and a
+toilet never reached the 0.15 that counts as seen, and a reception desk did only once.
 
 The hospital also contains 43 models by [Open Robotics](https://app.gazebosim.org/OpenRobotics) under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Name them when you publish pictures of it.
