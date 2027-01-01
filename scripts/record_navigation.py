@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Make the navigation video of the README from a saved run of the house demo.
+"""Make the navigation videos of the README and the docs from a saved run of the house demo.
 
-    BOX="5.0 -2.35" ./scripts/run_navigation_demo.sh "refrigerator" "blue chair" "wooden door" \\
-        --save run.json
+    ./scripts/run_navigation_demo.sh "bed" "blue ball" --save run.json
     source /opt/ros/jazzy/setup.bash
     /usr/bin/python3.12 scripts/record_navigation.py run.json \\
         --house models/small_house_world --output docs/assets/house_navigation.webp
 
 Gazebo renders the recorded poses again, from above and from the robot's own camera. The dots are
-the first seven waypoints that the policy predicted. The house must still have the box of that run
-(``BOX``), which the demo script writes into it. Only a run that reached every goal is accepted.
+the first seven waypoints that the policy predicted. Looking for a goal passes faster than driving
+to it. If the run had a box (``BOX``), the house must still have it; the demo script writes it into
+the house. Only a run that reached every goal is accepted.
 """
 
 from __future__ import annotations
@@ -31,14 +31,20 @@ from PIL import Image, ImageDraw, ImageFont
 
 GZ_PYTHON = "/opt/ros/jazzy/opt/gz_{}_vendor/lib/python"
 WIDTH, HEIGHT = 800, 450
-FPS = 12.5
-SPEED = 2.0
+FPS = 10.0
+SPEED, FAST = 2.0, 10.0  # FAST: while it looks for a goal
 CHASE_FOV = 1.05
 CHASE_NEAR = 2.2  # leaves out the lamps between the camera and the robot
 # Above and behind the robot, always looking in the same direction: metres back, metres up, pitch.
 CHASE = (2.8, 2.8, 0.7)
-MAP_CENTER, MAP_HEIGHT, MAP_FOV, MAP_SIZE = (5.9, -1.7), 9.0, 0.88, 560
-CAPTIONS = {"looking": "looking", "turning": "looking around", "driving": "driving"}
+MAP_FOV, MAP_SIZE, MAP_MARGIN = 0.88, 560, 2.3  # metres around the path
+CAPTIONS = {
+    "looking": "looking",
+    "turning": "looking around",
+    "driving": "driving",
+    "exploring": "not here: looking elsewhere",
+}
+MapArea = tuple[float, float, float]  # its center, and the height of the camera
 COLORS = ((94, 214, 178), (255, 184, 77), (120, 170, 255))
 NAV2 = (255, 105, 135)
 WHITE, DARK = (255, 255, 255), (17, 22, 29)
@@ -184,14 +190,21 @@ def draw_line(
         draw.ellipse((x - r, y - r, x + r, y + r), fill=color)
 
 
-def on_map(points: np.ndarray, size: int) -> np.ndarray:
+def map_area(path: np.ndarray) -> MapArea:
+    low, high = path[:, 1:3].min(0), path[:, 1:3].max(0)
+    x, y = (low + high) / 2
+    half = (high - low).max() / 2 + MAP_MARGIN
+    return float(x), float(y), float(half / np.tan(MAP_FOV / 2))
+
+
+def on_map(points: np.ndarray, size: int, area: MapArea) -> np.ndarray:
     """The map camera looks straight down with the start at the bottom."""
 
-    scale = size / (2 * MAP_HEIGHT * np.tan(MAP_FOV / 2))
+    scale = size / (2 * area[2] * np.tan(MAP_FOV / 2))
     return np.stack(
         [
-            size / 2 - (points[:, 1] - MAP_CENTER[1]) * scale,
-            size / 2 - (points[:, 0] - MAP_CENTER[0]) * scale,
+            size / 2 - (points[:, 1] - area[1]) * scale,
+            size / 2 - (points[:, 0] - area[0]) * scale,
         ],
         1,
     )
@@ -199,20 +212,36 @@ def on_map(points: np.ndarray, size: int) -> np.ndarray:
 
 def nav2_drives(leg: dict[str, Any], now: float) -> bool:
     state = latest(leg["detours"], now)
-    return state is not None and state["state"] == "detour"
+    return state is not None and state["state"] in ("detour", "exploring")
+
+
+def next_place(leg: dict[str, Any], now: float) -> list[float] | None:
+    """Where the robot wants to look around next."""
+
+    state = latest(leg["states"], now)
+    return state.get("explore") if state is not None else None
+
+
+def searches(leg: dict[str, Any], now: float) -> bool:
+    """Whether it does not see the goal yet, here or elsewhere."""
+
+    state = latest(leg["states"], now)
+    return state is None or state["state"] in ("exploring", "looking", "turning")
 
 
 def draw_driver(frame: Image.Image, leg: dict[str, Any], now: float) -> None:
     """Who drives, and whether an obstacle stops the robot."""
 
     nav2 = nav2_drives(leg, now)
-    obstacle, state = latest(leg["obstacles"], now), latest(leg["states"], now)
+    obstacle = latest(leg["obstacles"], now)
     text, color = "OmniVLA-edge drives", leg["color"]
     if nav2:
         text, color = "Nav2 drives", NAV2
+        if next_place(leg, now):
+            text = "Nav2 goes to look"
     elif obstacle is not None and obstacle["state"] == "blocked":
         text, color = "stopped: obstacle", WHITE
-    elif state is not None and state["state"] == "turning":
+    elif searches(leg, now):
         text = "turns to find it"  # vla_goal_search_node
     draw = ImageDraw.Draw(frame)
     top = HEIGHT - 58
@@ -221,7 +250,9 @@ def draw_driver(frame: Image.Image, leg: dict[str, Any], now: float) -> None:
     draw.text((54, top + 8), text, font=font(20), fill=color)
 
 
-def draw_map(base: Image.Image, legs: list[dict[str, Any]], size: int, now: float) -> Image.Image:
+def draw_map(
+    base: Image.Image, legs: list[dict[str, Any]], size: int, now: float, area: MapArea
+) -> Image.Image:
     image = base.resize((2 * size, 2 * size), Image.Resampling.LANCZOS)
     draw = ImageDraw.Draw(image)
     width = max(4, size // 45)
@@ -229,15 +260,20 @@ def draw_map(base: Image.Image, legs: list[dict[str, Any]], size: int, now: floa
         path = leg["path"][leg["path"][:, 0] <= now]
         if len(path) == 0:
             break
-        pixels = on_map(path[:, 1:3], 2 * size)
+        pixels = on_map(path[:, 1:3], 2 * size, area)
         draw_line(image, pixels, leg["color"], width)
         by_nav2 = np.array([nav2_drives(leg, time) for time in path[:, 0]])
         # One piece for each detour.
         for piece in np.split(np.arange(len(path)), np.flatnonzero(np.diff(by_nav2)) + 1):
             if by_nav2[piece[0]] and len(piece) > 1:
                 draw_line(image, pixels[piece], NAV2, width)
-        x, y = pixels[-1]
         r = width * 1.7
+        place = next_place(leg, now) if now < leg["end"] else None
+        if place:  # a cross
+            x, y = on_map(np.array([place]), 2 * size, area)[0]
+            draw.line((x - r, y - r, x + r, y + r), fill=NAV2, width=width)
+            draw.line((x - r, y + r, x + r, y - r), fill=NAV2, width=width)
+        x, y = pixels[-1]
         circle = (x - r, y - r, x + r, y + r)
         draw.ellipse(circle, fill=leg["color"], outline=WHITE, width=width // 2)
     return image.resize((size, size), Image.Resampling.LANCZOS)
@@ -340,20 +376,29 @@ def draw_goals(frame: Image.Image, legs: list[dict[str, Any]], number: int, now:
             draw.line([(236, y + 13), (242, y + 19), (252, y + 6)], fill=color, width=4)
     if nav2_drives(legs[number], now):
         state = {"state": "driving"}  # the search for the goal does not steer then
+        if next_place(legs[number], now):
+            state = {"state": "exploring"}
     text = "arrived" if done else CAPTIONS[state["state"]] if state else CAPTIONS["looking"]
     draw.text((52, 26 + 34 * number + 28), text, font=font(14, False), fill=WHITE)
 
 
 def frames(gazebo: Gazebo, legs: list[dict[str, Any]], limit: int | None) -> Any:
-    gazebo.place("map", (*MAP_CENTER, MAP_HEIGHT), np.pi / 2, 0.0)
+    path = np.concatenate([leg["path"] for leg in legs])
+    area = map_area(path)
+    gazebo.place("map", area, np.pi / 2, 0.0)
     gazebo.place("robot", (0.0, 0.0, -5.0), 0.0, 0.0)
     (base,) = gazebo.render("map")
     gazebo.place("map", (0.0, 0.0, -8.0), 0.0, 0.0)
-    path = np.concatenate([leg["path"] for leg in legs])
-    times = np.arange(path[0, 0], path[-1, 0], SPEED / FPS)
+    times, speeds = [float(path[0, 0])], [SPEED]
+    while times[-1] < path[-1, 0]:
+        leg = next((leg for leg in legs if times[-1] < leg["end"]), legs[-1])
+        speeds.append(FAST if searches(leg, times[-1]) else SPEED)
+        times.append(times[-1] + speeds[-1] / FPS)
+    times, speeds = times[:-1], speeds[:-1]
     if limit:
-        times = times[:: max(1, len(times) // limit)]
-    for now in times:
+        step = max(1, len(times) // limit)
+        times, speeds = times[::step], speeds[::step]
+    for now, speed in zip(times, speeds, strict=True):
         number = next(i for i, leg in enumerate(legs) if now < leg["end"])
         leg = legs[number]
         x, y, yaw = (np.interp(now, path[:, 0], path[:, i]) for i in (1, 2, 3))
@@ -372,20 +417,27 @@ def frames(gazebo: Gazebo, legs: list[dict[str, Any]], limit: int | None) -> Any
         card = camera.resize((180, 180), Image.Resampling.LANCZOS)
         draw_check(card, leg, now)
         paste_card(frame, card, (WIDTH - 196, 16), "what the models see")
-        overview = draw_map(base, legs, 180, now)
+        overview = draw_map(base, legs, 180, now, area)
         paste_card(frame, overview, (WIDTH - 196, HEIGHT - 212), "path (the robot has no map)")
+        draw = ImageDraw.Draw(frame)
+        draw.rounded_rectangle((330, HEIGHT - 58, 388, HEIGHT - 16), 8, fill=DARK)
+        color = NAV2 if speed == FAST else WHITE
+        draw.text((359, HEIGHT - 37), f"{speed:.0f}x", font=font(20), fill=color, anchor="mm")
         yield frame
     final = Image.new("RGB", (WIDTH, HEIGHT), DARK)
-    final.paste(draw_map(base, legs, HEIGHT - 32, path[-1, 0]), (WIDTH - HEIGHT + 16, 16))
+    final.paste(draw_map(base, legs, HEIGHT - 32, path[-1, 0], area), (WIDTH - HEIGHT + 16, 16))
     draw = ImageDraw.Draw(final)
     draw.text((28, 60), "One drive,", font=font(28), fill=WHITE)
     draw.text((28, 98), f"{len(legs)} goals", font=font(28), fill=WHITE)
     for index, leg in enumerate(legs):
         text = f"{index + 1}. {leg['goal']}"
         draw.text((28, 168 + 38 * index), text, font=font(22), fill=leg["color"])
-    if any(nav2_drives(leg, time) for leg in legs for time in leg["path"][:, 0]):
-        y = 168 + 38 * len(legs)
-        draw.text((28, y), "Nav2, around the box", font=font(22), fill=NAV2)
+    states = {detour["state"] for leg in legs for detour in leg["detours"]}
+    for index, (state, text) in enumerate(
+        (("detour", "Nav2, around an obstacle"), ("exploring", "Nav2, to look elsewhere"))
+    ):
+        if state in states:
+            draw.text((28, 168 + 38 * (len(legs) + index)), text, font=font(20), fill=NAV2)
     small = font(14, False)
     draw.text((28, HEIGHT - 86), "OmniVLA-edge and OWL-ViT on a CPU,", font=small, fill=WHITE)
     draw.text((28, HEIGHT - 62), "in real time through ROS 2 and Gazebo", font=small, fill=WHITE)
@@ -398,7 +450,7 @@ def main() -> None:
     parser.add_argument("run", type=Path)
     parser.add_argument("--house", type=Path, default=Path("models/small_house_world"))
     parser.add_argument("--output", type=Path, default=Path("house_navigation.webp"))
-    parser.add_argument("--quality", type=int, default=72)
+    parser.add_argument("--quality", type=int, default=45)
     parser.add_argument("--frames", type=int, help="only about this many, for a quick look")
     args = parser.parse_args()
     legs = load(args.run)
