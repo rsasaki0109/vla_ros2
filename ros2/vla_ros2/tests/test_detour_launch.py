@@ -200,7 +200,7 @@ class TestDetour(unittest.TestCase):
         self.assertEqual(self.state, "exploring")
         self.finish = True
         self._until(lambda: self._last(0.1), blocked=False, text="bed")
-        self.assertEqual(self.explored, {"place": [4.0, 2.0], "reached": True})
+        self.assertEqual(self.explored, {"place": [4.0, 2.0], "reached": True, "held": False})
 
         # The goal came into view on the way to the next place.
         self.finish = False
@@ -208,5 +208,18 @@ class TestDetour(unittest.TestCase):
         self._until(lambda: len(self.requests) == 2 and self._last(0.2), blocked=False, text="bed")
         self.explore = None
         self._until(lambda: self.canceled and self._last(0.1), blocked=False, text="bed")
-        self.assertEqual(self.explored, {"place": [5.0, 2.0], "reached": False})
+        self.assertEqual(self.explored, {"place": [5.0, 2.0], "reached": False, "held": False})
         self.assertNotEqual(self.dry_state, "exploring")
+
+    def test_notices_what_the_scanner_does_not_see(self) -> None:
+        """Nav2 drives on, nothing is in sight, and the robot does not move."""
+
+        self.explore = [6.0, 2.0]
+        self._until(lambda: bool(self.requests), blocked=False, text="lamp")
+        # Held by something that is in sight: that is for Nav2 to solve.
+        later = time.monotonic() + 4.0
+        self._until(lambda: time.monotonic() > later, blocked=True, text="lamp")
+        self.assertEqual(self.state, "exploring")
+        self._until(lambda: self.canceled, blocked=False, text="lamp")
+        self._until(lambda: self.explored is not None, blocked=False, text="lamp")
+        self.assertEqual(self.explored, {"place": [6.0, 2.0], "reached": False, "held": True})

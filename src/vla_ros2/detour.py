@@ -94,3 +94,34 @@ class StuckJudge:
             self._since = now
             self._place = (pose.x, pose.y)
         return self._since is not None and now - self._since >= self.stuck_sec
+
+
+class HeldJudge:
+    """Held: told to drive forward with nothing in sight, but the robot does not move.
+
+    Laser scanners do not see glass, nor what is lower or higher than they are.
+    """
+
+    def __init__(self, expected_m: float = 0.6, moved_m: float = 0.1) -> None:
+        if not 0 < moved_m < expected_m:
+            raise ValueError("moved_m must be positive and less than expected_m")
+        self.expected_m = expected_m
+        self.moved_m = moved_m
+        self.reset()
+
+    def reset(self) -> None:
+        self._from: Pose | None = None
+        self._expected = self._at = 0.0
+
+    def update(self, now: float, speed: float, pose: Pose) -> bool:
+        """``speed`` (m/s) is the present command; call it at least a few times per second."""
+
+        start = self._from
+        if speed <= 0:
+            self.reset()
+        elif start is None or math.hypot(pose.x - start.x, pose.y - start.y) > self.moved_m:
+            self._from, self._expected = pose, 0.0
+        else:
+            self._expected += speed * (now - self._at)
+        self._at = now
+        return self._expected >= self.expected_m

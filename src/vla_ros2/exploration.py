@@ -42,6 +42,8 @@ class Explorer:
         self._cells = round(self.config.size_m / self.config.cell_m)
         self.grid: NDArray[np.uint8] = np.zeros((self._cells, self._cells), dtype=np.uint8)
         self._looked = np.zeros_like(self.grid, dtype=np.bool_)
+        self._walls = np.zeros_like(self._looked)  # what the scanner does not see
+        self._contacts: list[complex] = []
         self._corner: complex | None = None
         self._avoid: list[Place] = []
 
@@ -86,6 +88,35 @@ class Explorer:
         """The robot could not get there."""
 
         self._avoid.append(place)
+
+    def add_unseen_wall(self, robot: tuple[float, float, float], ahead_m: float = 0.25) -> None:
+        """Something that the scanner does not see, such as glass, holds the robot (x, y, yaw).
+
+        At first this is taken for 2 m of wall across its way, and for twice as much each time that
+        the robot ends up there again: it was sent around the end of the wall, but the planner,
+        which does not know about the wall either, took the shorter way through it. Two places
+        further apart show which way the wall goes.
+        """
+
+        if self._corner is None:
+            return
+        forward = complex(math.cos(robot[2]), math.sin(robot[2]))
+        here = complex(robot[0], robot[1]) + ahead_m * forward
+        half, along = 1.0, 1j * forward
+        for other in self._contacts:
+            way = other - here
+            across = abs((way / forward).imag) > abs((way / forward).real)
+            if abs(way) < 1.0 or (abs(way) <= 8.0 and across):
+                half *= 2
+            if 1.0 <= abs(way) <= 8.0 and across:
+                along = way / abs(way)
+        half = min(half, self.config.size_m / 2)
+        ends = (here - half * along, here + half * along)
+        self._contacts.append(here)
+        steps = np.linspace(0.0, 1.0, math.ceil(3 * abs(ends[1] - ends[0]) / self.config.cell_m))
+        x, y = self._index(ends[0] + (ends[1] - ends[0]) * steps)
+        inside = (x >= 0) & (y >= 0) & (x < self._cells) & (y < self._cells)
+        self._walls[x[inside], y[inside]] = True
 
     def next_place(self, robot: Place) -> Place | None:
         """Where to look around next, or None if nothing is worth it."""
@@ -155,10 +186,14 @@ class Explorer:
         inside = (x >= 0) & (y >= 0) & (x < self._cells) & (y < self._cells)
         self.grid[x[inside], y[inside]] = value
 
+    def _occupied(self) -> NDArray[np.bool_]:
+        occupied: NDArray[np.bool_] = (self.grid == OCCUPIED) | self._walls
+        return occupied
+
     def _opaque(self) -> NDArray[np.bool_]:
         """Walls without the gaps between the beams that hit them."""
 
-        return self._widen(self.grid == OCCUPIED, 1.5)
+        return self._widen(self._occupied(), 1.5)
 
     @staticmethod
     def _widen(cells: NDArray[np.bool_], by: float) -> NDArray[np.bool_]:
@@ -189,7 +224,8 @@ class Explorer:
         """Metres to every cell that the robot can reach through what it knows to be free."""
 
         reach = self.config.clearance_m / self.config.cell_m
-        blocked = self._widen(self.grid == OCCUPIED, reach)
+        occupied = self._occupied()
+        blocked = self._widen(occupied, reach)
         usable = (self.grid == FREE) & ~blocked
         # The robot may stand closer to something than it would go by itself.
         around = math.ceil(reach) + 1
@@ -197,7 +233,7 @@ class Explorer:
             slice(max(0, i - around), i + around + 1),
             slice(max(0, j - around), j + around + 1),
         )
-        usable[box] |= self.grid[box] != OCCUPIED
+        usable[box] |= ~occupied[box]
         usable[0, :] = usable[-1, :] = usable[:, 0] = usable[:, -1] = False
         ways = np.full(self.grid.shape, np.inf)
         ways[i, j] = 0.0

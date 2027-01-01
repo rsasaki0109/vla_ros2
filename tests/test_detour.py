@@ -5,7 +5,7 @@ import math
 import pytest
 
 from vla_ros2.arrival import FloorCamera
-from vla_ros2.detour import Pose, PoseHistory, StuckJudge, object_position, stand_off
+from vla_ros2.detour import HeldJudge, Pose, PoseHistory, StuckJudge, object_position, stand_off
 
 
 def test_finds_the_pose_from_the_time_of_the_image() -> None:
@@ -55,3 +55,17 @@ def test_stuck_when_it_stays_where_it_was_blocked() -> None:
     assert not judge.update(13.1, True, away)
     with pytest.raises(ValueError, match="stuck_sec"):
         StuckJudge(stuck_sec=0.0)
+
+
+def test_held_when_it_drives_without_getting_anywhere() -> None:
+    def held(way: list[tuple[float, float]]) -> bool:  # speed, x; two per second
+        judge = HeldJudge(expected_m=0.6, moved_m=0.1)
+        return any(judge.update(i / 2, v, Pose(i / 2, x, 0.0, 0.0)) for i, (v, x) in enumerate(way))
+
+    assert held([(0.3, 1.0)] * 6)
+    assert not held([(0.3, 1.0)] * 4)
+    assert not held([(0.3, 0.15 * i) for i in range(20)])
+    assert not held([(0.0, 1.0)] * 20)  # it turns on the spot
+    assert not held(([(0.3, 1.0)] * 3 + [(0.0, 1.0)]) * 5)
+    with pytest.raises(ValueError):
+        HeldJudge(expected_m=0.1, moved_m=0.1)

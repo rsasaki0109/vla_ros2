@@ -166,7 +166,10 @@ class TestExplore(unittest.TestCase):
 
     def test_waits_for_a_detour_to_end(self) -> None:
         self.detour = True
-        self._until(lambda: self.status.get("explore") is not None, text="vase")
+        self._until(
+            lambda: self.status.get("goal") == "vase" and self.status["explore"] is not None,
+            text="vase",
+        )
         place = self.status["explore"]
         later = time.monotonic() + 6.0
         self._until(lambda: time.monotonic() > later, text="vase")
@@ -242,3 +245,25 @@ class TestExplore(unittest.TestCase):
         self._until(
             lambda: "lamp" in [msg.text for msg in self.instructions], score=0.2, text="lamp"
         )
+
+    def test_tries_again_to_get_to_where_it_saw_the_goal(self) -> None:
+        self.at, self.others = (1.0, 2.0), {"cup": 0.25}
+        later = time.monotonic() + 0.5
+        self._until(lambda: time.monotonic() > later, text="plate")
+        self.at, self.others = (4.0, 2.0), {}
+        self._until(
+            lambda: self.status.get("goal") == "cup" and self.status["explore"] is not None,
+            text="cup",
+        )
+        seen_from = [1.0, 2.0]
+        self.assertEqual(self.status["explore"], seen_from)
+        self.explored = {"place": seen_from, "reached": False}
+        self._until(lambda: self.status["explore"] not in (None, seen_from), text="cup")
+        # It gets there and looks around in vain, then tries again, but only once more.
+        self.at = tuple(self.status["explore"])
+        self.explored = {"place": self.status["explore"], "reached": True}
+        self._until(lambda: self.status["state"] != "exploring", text="cup")
+        self._until(lambda: self.status["explore"] is not None, text="cup")
+        self.assertEqual(self.status["explore"], seen_from)
+        self.explored = {"place": seen_from, "reached": False, "held": True}
+        self._until(lambda: self.status["explore"] not in (None, seen_from), text="cup")
