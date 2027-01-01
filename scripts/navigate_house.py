@@ -24,13 +24,25 @@ from vla_ros2_ros.qos import action_qos, status_qos
 PREFIX = "/house"
 # Where the objects are, only to check the result; the robot does not get this.
 GOALS = {
-    "refrigerator": [(8.70, -1.03)],
-    "blue chair": [(7.12, 0.21), (6.26, 0.22)],
-    "wooden door": [(6.00, -5.55)],
-    # Not in sight from where the robot starts.
-    "blue ball": [(3.3, 4.2), (-6.9, -4.2)],
-    "bed": [(-6.2, 2.0)],
-    "orange chair": [(-8.3, -4.5), (-1.4, 4.1), (-0.6, 4.1), (0.3, 4.1)],
+    "house": {
+        "refrigerator": [(8.70, -1.03)],
+        "blue chair": [(7.12, 0.21), (6.26, 0.22)],
+        "wooden door": [(6.00, -5.55)],
+        # Not in sight from where the robot starts.
+        "blue ball": [(3.3, 4.2), (-6.9, -4.2)],
+        "bed": [(-6.2, 2.0)],
+        "orange chair": [(-8.3, -4.5), (-1.4, 4.1), (-0.6, 4.1), (0.3, 4.1)],
+    },
+    "bookstore": {
+        "stool": [(x, y) for x in (4.65, 6.64) for y in (-0.21, -1.62, -3.25, -4.68)]
+        + [(x, y) for x in (-4.6, -6.11) for y in (5.02, 3.28, 1.82, 0.2)],
+        "glass door": [(-2.49, 7.22)],
+    },
+    "hospital": {
+        "wheelchair": [(-5.46, 1.24)],
+        "blue chair": [(x, y) for x in (-7.9, -6.35, -4.85) for y in (6.48, 8.02)]
+        + [(x, y) for x in (5.18, 6.77, 8.19) for y in (6.6, 8.15)],
+    },
 }
 REST_SEC = 2.0  # to let the robot come to rest at the last goal
 
@@ -98,17 +110,22 @@ class Watcher(Node):
         self.path.append((stamp, p.x, p.y, 2 * atan2(q.z, q.w)))
 
 
-def distance(goal: str, pose: tuple[float, float, float, float]) -> float | None:
+def distance(
+    objects: dict[str, list[tuple[float, float]]],
+    goal: str,
+    pose: tuple[float, float, float, float],
+) -> float | None:
     """From the robot to the middle of the object; its front is up to half a metre nearer."""
 
-    if goal not in GOALS:
+    if goal not in objects:
         return None
-    return round(min(hypot(x - pose[1], y - pose[2]) for x, y in GOALS[goal]), 2)
+    return round(min(hypot(x - pose[1], y - pose[2]) for x, y in objects[goal]), 2)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("goals", nargs="+")
+    parser.add_argument("--world", choices=GOALS, default="house")
     parser.add_argument("--timeout", type=float, default=900.0, help="seconds for each goal")
     parser.add_argument("--startup-timeout", type=float, default=120.0)
     parser.add_argument("--save", type=Path, help="save the run for record_navigation.py")
@@ -139,7 +156,8 @@ def main() -> None:
             "goals": args.goals,
             "arrived": done,
             "distances_m": [
-                distance(goal, pose) for goal, pose in zip(args.goals, poses, strict=False)
+                distance(GOALS[args.world], goal, pose)
+                for goal, pose in zip(args.goals, poses, strict=False)
             ],
             "detours": sum(d["state"] == "detour" for d in node.detours),
             "driven_m": round(
