@@ -46,7 +46,8 @@ With `odom_topic` for `vla_arrival_node` (see below), it reached every goal in 1
 Four of them began right in front of a goal, or of something that passes for one.
 Later it once took a white cabinet beside the wooden door for the refrigerator; the check is stricter since.
 
-- `BOX="5.0 -2.35"` puts a box in the way: the robot stops 8 cm in front of it, and Nav2 drives around it.
+- `BOX="5.0 -2.35"` puts a box in the way: the robot stops 8 cm in front of it, and Nav2 drives around it
+  ([video](#driving-around-obstacles)).
 - `"bed"` and `"blue ball"` are not in view from the start: the robot looks for them in the other rooms.
 - For each goal it has 15 minutes; `--timeout 120` after the goals makes that two.
 - **Short descriptions work best**, such as "blue chair". `START="3.6 -1.6 -0.3"` starts elsewhere
@@ -186,6 +187,8 @@ backs up further.
 
 Nav2 needs no map here: it plans with what the laser scanner has seen so far. Its six processes together took
 about a fifth of a CPU core.
+
+![The robot stops in front of a box, drives around it to a refrigerator, and goes on to a blue chair and a wooden door](assets/house_navigation_box.webp)
 
 With a box in six different places, one at a time, the robot reached its goals each time. In three of them the
 policy passed the box by itself; in the other three it was stuck without the detour.
