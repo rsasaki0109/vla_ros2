@@ -71,7 +71,7 @@ class ArrivalConfig:
     required_consecutive: int = 2
     # For something near from the start, which needs the pose of the robot: see NearFromStart.
     near_start_score: float = 0.28
-    near_start_ratio: float = 3.0  # to the best sight further away
+    near_start_ratio: float = 3.5  # to the best sight further away
     look_around_rad: float = 2 * math.pi  # less the field of view is enough
     same_object_m: float = 0.6  # two sights within this are of the same object
     moved_m: float = 0.3  # further from where it began, it has to look around again

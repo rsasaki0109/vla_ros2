@@ -151,6 +151,8 @@ def test_at_the_goal_from_the_start_after_a_look_around() -> None:
     # Perhaps the goal is further away, and what is near is something else.
     assert not _look_around(ArrivalJudge(), {1.0: near, 4.0: (0.14, 5.0)}, turn=15.0)
     assert _look_around(ArrivalJudge(), {1.0: near, 4.0: (0.08, 5.0)})
+    # A white cabinet in the simulated house, which passed for a refrigerator.
+    assert not _look_around(ArrivalJudge(), {1.0: (0.30, 0.9), 4.0: (0.097, 4.9)})
     # Without odometry it cannot tell.
     judge = ArrivalJudge()
     for _ in range(50):
