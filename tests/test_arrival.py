@@ -178,6 +178,25 @@ def test_passing_something_similar_is_not_an_arrival() -> None:
     assert judge.arrived
 
 
+def test_the_second_clear_sight_may_come_after_the_robot_has_stopped() -> None:
+    # The scores of a wheelchair. Nav2 was there after the third, so the search was over.
+    way = [(0.2, 3.35), (0.17, 2.93), (0.16, 1.46), (0.5, 1.07)]
+    for after, arrives in (((0.5, 0.93), True), ((0.36, 0.93), False)):
+        judge = ArrivalJudge()
+        for score, distance in way:
+            judge.update(score, distance, sure_score=0.45)
+        assert not judge.arrived
+        judge.update(*after)
+        assert judge.arrived is arrives
+    # Once it has turned away, a clear sight from close by is not enough.
+    judge = ArrivalJudge()
+    for score, distance in way:
+        judge.update(score, distance, sure_score=0.45)
+    for score, distance in [(0.03, 1.3), (0.02, 1.1), (0.5, 0.93), (0.5, 0.93)]:
+        judge.update(score, distance)
+    assert not judge.arrived
+
+
 def _look_around(
     judge: ArrivalJudge,
     things: dict[float, tuple[float, float]],

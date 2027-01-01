@@ -171,7 +171,8 @@ class ArrivalJudge:
         self._missed = 0  # checks since then; one does not matter
         self._last_m = math.inf
         self._sure = 0  # sights since it came into view that scored enough
-        self._doubted = False  # it came near something, but without enough such sights
+        # It came near something, but without enough such sights; the score that they need.
+        self._doubt = 0.0
         self.seen = False  # in the latest check
         self.maybe = False  # perhaps, further away: the score alone is too low to be sure
 
@@ -204,12 +205,15 @@ class ArrivalJudge:
             near = self.seen = True
         if self.arrived:
             return near
-        # It stopped beside what it doubted, or has passed it: that was no approach.
-        passed = self._missed > 0 and not (self.seen or self.maybe)
-        if self._doubted and (sure_score <= 0 or passed):
-            self._doubted = False
+        # It has passed what it doubted, or stopped beside it and turned away: that was no approach.
+        lost = self._missed > 0 and not (self.seen or self.maybe)
+        left = sure_score <= 0 and self.maybe  # now it drives there from further away
+        if self._doubt > 0 and (lost or left):
+            self._doubt = 0.0
             self.phase = "searching"
             self.consecutive = self._far = self._followed = 0
+        # When the robot stops there, the doubt remains as long as it sees the object.
+        sure_score = max(sure_score, self._doubt)
         self._far = self._far + 1 if self.seen and not near else 0
         # A doubtful object must come near without a jump: that would be another object.
         steady = abs(distance_m - self._last_m) <= self.config.max_step_m
@@ -233,7 +237,7 @@ class ArrivalJudge:
             if sure_score <= 0 or self._sure >= self.config.required_consecutive:
                 self.phase = "arrived"
             else:
-                self._doubted = True
+                self._doubt = sure_score
         if pose is not None:
             if self._near_start.update(pose, score, distance_m, bearing, sure_score):
                 self.phase = "arrived"

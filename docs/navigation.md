@@ -70,17 +70,18 @@ was improved after failures in the hospital ([below](#finding-the-goal)).
 |---|---|---|
 | "stool", bookstore | the default, or `START="0.4 -3 0"` | 11 of 11 in 0.5 to 2 min |
 | "glass door", bookstore | `START="0 3 1.57"` | 0 of 5 |
-| "wheelchair", hospital | the default | 10 of 12 in 1 to 2 min |
+| "wheelchair", hospital | the default | 11 of 13 in 1 to 2 min |
 | "wheelchair", hospital | `START="0 10 0"`, the lobby | 5 of 6 in 1 to 2 min |
 | "wheelchair", hospital | `START="-5 -14 -1.57"`, a far corridor | 0 of 2 in 7 min |
 | "blue chair", hospital | `START="0 10 0"` | 3 of 3 in 0.5 to 3 min |
-| "blue chair", then "wheelchair" | `START="0 10 0"` | 8 of 9 in 2 to 4 min |
+| "blue chair", then "wheelchair" | `START="0 10 0"` | 11 of 12 in 2 to 5 min |
 
 The three failures with the wheelchair from the first two starts were before the robot went back to where it had
-lost its goal. In the chain, it once stood 0.9 m from the wheelchair and did not take that for an arrival. It
-never reported an arrival at the wrong place there. The detector limits what it can find: the
-glass door never scored more than 0.19. In still images from all over the two buildings, a vending machine and a
-toilet never reached the 0.15 that counts as seen, and a reception desk did only once.
+lost its goal. In the chain, it once stood 0.9 m from the wheelchair and did not take that for an arrival,
+because it forgot the first clear sight when Nav2 stopped there. It now remembers it. It never reported an
+arrival at the wrong place there. The detector limits what it can find: the glass door never scored
+more than 0.19. In still images from all over the two buildings, a vending machine and a toilet never reached
+the 0.15 that counts as seen, and a reception desk did only once.
 
 Two closets off a corridor of the hospital (`x = ±6`, `y = 18`) have no floor; the ground is 10 cm lower. The
 robot [stops before them](#where-the-floor-ends).
@@ -123,14 +124,16 @@ Drives in the house:
 
 | Goal, not in view from the start | Reached | Time |
 |---|---|---|
-| "bed" | 33 of 35 | 1 to 4 min |
+| "bed" | 36 of 39 | 1 to 4 min |
 | "blue ball" | 22 of 22 | 1 to 3 min |
 | "refrigerator", from the bedroom side | 2 of 2 | 9 and 12 min |
 
 The refrigerator takes long because it never scores 0.45: the robot first looks everywhere else. With a
 limit of 7 minutes it got there in only 1 of 8 drives. A goal that is in view from the start takes as
 long as before. Before `vla_arrival_node` asked for two clear sights while
-exploring, the robot sometimes stopped at a white sofa instead of the bed.
+exploring, the robot sometimes stopped at a white sofa instead of the bed. It still can: in one of the last four
+drives it reported the bed while it turned in front of that sofa, 8 m from the bed. During a full turn, low scores
+are enough.
 
 `vla_task_sequencer_node` also names the later goals, and `vla_arrival_node` looks for them in the same images;
 for three goals instead of one that takes 2% longer. `vla_goal_search_node` remembers from where it saw each of
