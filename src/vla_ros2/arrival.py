@@ -228,7 +228,12 @@ class OwlVitDetector:
         self._model = model.eval().to(device)
 
     def detect(self, image: NDArray[np.uint8], description: str) -> Detection:
-        texts: Sequence[Sequence[str]] = [[f"a photo of a {description}"]]
+        return self.detect_all(image, [description])[0]
+
+    def detect_all(self, image: NDArray[np.uint8], descriptions: Sequence[str]) -> list[Detection]:
+        """The best box for each description. More of them take hardly longer than one."""
+
+        texts = [[f"a photo of a {description}" for description in descriptions]]
         inputs: Any = self._processor(
             images=self._image_cls.fromarray(image),
             text=texts,
@@ -237,7 +242,10 @@ class OwlVitDetector:
         ).to(self.device)
         with self._torch.inference_mode():
             output = self._model(**inputs)
-        scores = output.logits[0, :, 0].sigmoid()
-        best = int(scores.argmax())
-        x, y, w, h = (float(v) for v in output.pred_boxes[0, best])
-        return Detection(float(scores[best]), (x - w / 2, y - h / 2, x + w / 2, y + h / 2))
+        detections = []
+        for scores in output.logits[0].sigmoid().T:
+            best = int(scores.argmax())
+            x, y, w, h = (float(v) for v in output.pred_boxes[0, best])
+            box = (x - w / 2, y - h / 2, x + w / 2, y + h / 2)
+            detections.append(Detection(float(scores[best]), box))
+        return detections

@@ -78,13 +78,19 @@ Drives in the house:
 
 | Goal, not in view from the start | Reached | Time |
 |---|---|---|
-| "bed" | 8 of 8 | 1.5 to 4 min |
-| "blue ball" | 5 of 5 | about 1.5 min |
+| "bed" | 14 of 15 | 1.5 to 4 min |
+| "blue ball" | 11 of 11 | 1 to 3 min |
 | "refrigerator", from the bedroom side | 2 of 2 | 9 and 12 min |
 
 The refrigerator takes long because it never scores 0.45: the robot first looks everywhere else. With a
 limit of 7 minutes it got there in only 1 of 8 drives. A goal that is in view from the start takes as
-long as before.
+long as before. The one wrong arrival at the "bed" was at a white sofa.
+
+`vla_task_sequencer_node` also names the later goals, and `vla_arrival_node` looks for them in the same images;
+for three goals instead of one that takes 2% longer. `vla_goal_search_node` remembers from where it saw each of
+them best. When such a goal comes and is not in view, the robot first goes back there, where a score of 0.15 is
+enough again. In 2 of 2 drives it reached "bed", "blue ball" and "refrigerator" in less than 5 minutes.
+Without this it was still looking for the refrigerator after 7 more minutes.
 
 - It needs `vla_detour_node` with Nav2, a laser scanner that sees all around, and odometry. Their time stamps
   must come from the same clock.

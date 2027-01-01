@@ -47,9 +47,15 @@ class GoalSearch:
         self._maybe = False  # there was a doubtful sight, and it has not followed it yet
         self.look_again()
 
-    def look_again(self) -> None:
-        """Look around from the present place."""
+    def look_again(self, *, known: bool = False) -> None:
+        """Look around from the present place.
 
+        ``known``: it has seen the goal from here before, so a less certain sight is enough.
+        """
+
+        if known:
+            self._elsewhere = False
+            self._maybe = False
         self.state = "looking"
         self._seen = 0
         self._not_seen = 0

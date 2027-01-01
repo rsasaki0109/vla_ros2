@@ -9,6 +9,9 @@ instruction on until the robot has arrived.
 With ``explore``, a full turn that did not show the goal is followed by others elsewhere. This node
 then names the next place in its status, and ``vla_detour_node`` lets Nav2 drive there. When nowhere
 is left, it goes back to where the best of the doubtful sights was.
+
+It also remembers from where it saw later goals on its way. When such a goal comes and is not in
+view, it looks from there first.
 """
 
 from __future__ import annotations
@@ -101,7 +104,10 @@ class GoalSearchNode(Node):
         self._step_m = float(value("explore_step_m"))
         self._target: Place | None = None  # to look around next
         self._place: Place | None = None  # there, or a point on the way
-        self._best: tuple[float, Place] | None = None  # the best sight so far, and from where
+        # The best sight of each goal, also of later ones: its score, and from where.
+        self._sights: dict[str, tuple[float, Place]] = {}
+        self._recall: Place | None = None  # from where it saw the goal before the goal came
+        self._recalling = False  # on the way to there
         self._returning = False  # to there, as nowhere else is left
         self._place_at = 0.0  # when it was chosen, or vla_detour_node last confirmed it
         if self._search.config.explore:
@@ -144,7 +150,10 @@ class GoalSearchNode(Node):
         if current is None or (msg.text, msg.task_id) != (current.text, current.task_id):
             self._search.reset()
             self._explorer.new_goal()
-            self._place = self._target = self._best = None
+            self._place = self._target = None
+            sight = self._sights.get(msg.text.strip())
+            self._recall = sight[1] if sight is not None else None
+            self._recalling = False
             self._returning = False
         self._goal = msg
         self._goal_at = monotonic()
@@ -162,11 +171,15 @@ class GoalSearchNode(Node):
             arrived=msg.success,
             sure=msg.confidence >= self._sure_score,
         )
-        sight = check.get("seen") or check.get("maybe")
-        if sight and not msg.last_check_success and "image_stamp" in check:
-            pose = self._poses.at(float(check["image_stamp"]))
-            if pose is not None and (self._best is None or msg.confidence > self._best[0]):
-                self._best = (msg.confidence, (pose.x, pose.y))
+        sights = dict(check.get("others", {}))
+        if (check.get("seen") or check.get("maybe")) and not msg.last_check_success:
+            sights[goal.text.strip()] = msg.confidence
+        pose = self._poses.at(float(check["image_stamp"])) if "image_stamp" in check else None
+        if pose is None:
+            return
+        for text, score in sights.items():
+            if text not in self._sights or score > self._sights[text][0]:
+                self._sights[text] = (score, (pose.x, pose.y))
 
     def _scan_cb(self, msg: LaserScan) -> None:
         pose = self._poses.at(msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9)
@@ -201,7 +214,7 @@ class GoalSearchNode(Node):
         if self._returning:
             self._search.stay()
         elif explored["reached"]:
-            self._search.look_again()
+            self._search.look_again(known=self._recalling)
         elif self._target is not None:
             self._explorer.avoid(self._target)
         self._target = None
@@ -220,9 +233,14 @@ class GoalSearchNode(Node):
         robot = (pose.x, pose.y)
         if self._target is None:
             self._explorer.looked_around(robot)
-            self._target = self._explorer.next_place(robot)
-            best = self._best
-            if self._target is not None:
+            recall, self._recall = self._recall, None
+            self._recalling = recall is not None and math.dist(recall, robot) > 0.5
+            self._target = recall if self._recalling else self._explorer.next_place(robot)
+            best = self._sights.get(self._goal.text.strip()) if self._goal is not None else None
+            if self._target is not None and self._recalling:
+                x, y = self._target
+                self.get_logger().info(f"not here; it was in view from ({x:.1f}, {y:.1f})")
+            elif self._target is not None:
                 x, y = self._target
                 self.get_logger().info(f"not here; looking from ({x:.1f}, {y:.1f}) next")
             elif best is not None and math.dist(best[1], robot) > 0.5:

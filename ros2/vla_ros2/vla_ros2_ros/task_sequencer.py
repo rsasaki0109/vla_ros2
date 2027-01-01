@@ -96,7 +96,12 @@ class TaskSequencerNode(Node):
         msg.text = step.instruction
         msg.task_id = step.task_id
         msg.metadata_json = json.dumps(
-            {"source": "vla_task_sequencer_node", "step": step.index, "attempt": step.attempt}
+            {
+                "source": "vla_task_sequencer_node",
+                "step": step.index,
+                "attempt": step.attempt,
+                "next": self._sequencer.upcoming,
+            }
         )
         self._instruction_pub.publish(msg)
 
