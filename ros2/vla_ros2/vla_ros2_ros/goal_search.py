@@ -7,8 +7,9 @@ actions instead, unless ``dry_run`` is set (the default). Once the goal is in vi
 instruction on until the robot has arrived.
 
 With ``explore``, a full turn that did not show the goal is followed by others elsewhere. This node
-then names the next place in its status, and ``vla_detour_node`` lets Nav2 drive there. When nowhere
-is left, it goes back to where the best of the doubtful sights was.
+then names the next place in its status, and ``vla_detour_node`` lets Nav2 drive there. If it lost
+the goal on the way to it, it first goes to where the goal was. When nowhere is left, it goes back
+to where the best of the doubtful sights was.
 
 It also remembers from where it saw later goals on its way. When such a goal comes and is not in
 view, it looks from there first.
@@ -32,7 +33,7 @@ from vla_ros2_msgs.msg import VLAInstruction as VLAInstructionMsg
 from vla_ros2_msgs.msg import VLATaskStatus as VLATaskStatusMsg
 
 from vla_ros2.core.types import ActionSpec, VLAAction
-from vla_ros2.detour import PoseHistory
+from vla_ros2.detour import Pose, PoseHistory, object_position, stand_off
 from vla_ros2.exploration import Explorer, Place
 from vla_ros2.goal_search import GoalSearch, GoalSearchConfig
 from vla_ros2_ros.converters import action_to_msg, odometry_to_pose
@@ -41,6 +42,9 @@ from vla_ros2_ros.spin import spin_node
 
 # vla_detour_node has to answer within this time.
 _ANSWER_SEC = 5.0
+# How far from a lost goal it looks for it again, and how far apart two of them are at least.
+_LOST_STAND_OFF_M = 1.3
+_LOST_APART_M = 1.5
 
 
 class GoalSearchNode(Node):
@@ -109,6 +113,10 @@ class GoalSearchNode(Node):
         self._recall: Place | None = None  # from where it saw the goal before the goal came
         self._recalling = False  # on the way to there
         self._returning = False  # to there, as nowhere else is left
+        # What the policy has driven to: the best score, from where, and the position of the object.
+        self._followed: tuple[float, Pose, Place] | None = None
+        self._returned: list[Place] = []  # objects that it has lost and gone to
+        self._at_lost = False  # on the way to one, or looking for it there
         self._place_at = 0.0  # when it was chosen, or vla_detour_node last confirmed it
         if self._search.config.explore:
             x, y, yaw = (float(v) for v in value("scanner_pose"))
@@ -155,6 +163,7 @@ class GoalSearchNode(Node):
             self._recall = sight[1] if sight is not None else None
             self._recalling = False
             self._returning = False
+            self._followed, self._returned, self._at_lost = None, [], False
         self._goal = msg
         self._goal_at = monotonic()
 
@@ -177,6 +186,13 @@ class GoalSearchNode(Node):
         pose = self._poses.at(float(check["image_stamp"])) if "image_stamp" in check else None
         if pose is None:
             return
+        if self._search.state == "driving":
+            self._at_lost = False
+            distance = check.get("distance_m")
+            far = check.get("seen") and not msg.last_check_success and distance is not None
+            if far and (self._followed is None or msg.confidence > self._followed[0]):
+                position = object_position(pose, distance, check["bearing_rad"])
+                self._followed = (msg.confidence, pose, position)
         for text, score in sights.items():
             if text not in self._sights or score > self._sights[text][0]:
                 self._sights[text] = (score, (pose.x, pose.y))
@@ -202,7 +218,8 @@ class GoalSearchNode(Node):
         if self._place is None or self._search.state != "exploring":
             return
         status = json.loads(msg.data)
-        if status.get("exploring") == list(self._place):
+        # It may first have to finish driving around something.
+        if status.get("state") == "detour" or status.get("exploring") == list(self._place):
             self._place_at = monotonic()
         explored = status.get("explored")
         if explored is None or explored["place"] != list(self._place):
@@ -235,11 +252,15 @@ class GoalSearchNode(Node):
             self._explorer.looked_around(robot)
             recall, self._recall = self._recall, None
             self._recalling = recall is not None and math.dist(recall, robot) > 0.5
-            self._target = recall if self._recalling else self._explorer.next_place(robot)
+            lost = None if self._recalling else self._lost()
+            self._at_lost = lost is not None
+            self._target = recall if self._recalling else lost or self._explorer.next_place(robot)
             best = self._sights.get(self._goal.text.strip()) if self._goal is not None else None
             if self._target is not None and self._recalling:
                 x, y = self._target
                 self.get_logger().info(f"not here; it was in view from ({x:.1f}, {y:.1f})")
+            elif lost is not None:
+                self.get_logger().info(f"lost it; looking from ({lost[0]:.1f}, {lost[1]:.1f})")
             elif self._target is not None:
                 x, y = self._target
                 self.get_logger().info(f"not here; looking from ({x:.1f}, {y:.1f}) next")
@@ -259,6 +280,19 @@ class GoalSearchNode(Node):
             else:
                 self._explorer.avoid(self._target)
             self._target = None
+
+    def _lost(self) -> Place | None:
+        """In front of what the policy drove to without getting there; only once for each."""
+
+        followed, self._followed = self._followed, None
+        if followed is None:
+            return None
+        _, pose, position = followed
+        if any(math.dist(position, other) < _LOST_APART_M for other in self._returned):
+            return None
+        self._returned.append(position)
+        x, y, _ = stand_off(pose, position, _LOST_STAND_OFF_M)
+        return x, y
 
     def _tick(self) -> None:
         now = monotonic()
@@ -280,13 +314,15 @@ class GoalSearchNode(Node):
         elif self._search.state == "driving":
             self._goal.header.stamp = self.get_clock().now().to_msg()
             self._instruction_pub.publish(self._goal)
+        # It is going to look at something again that may be something else.
+        doubt = self._search.state == "exploring" or self._at_lost
         status = {
             "state": self._search.state,
             "goal": self._goal.text,
             "task_id": self._goal.task_id,
             "explore": self._place,
             # For vla_arrival_node: what an arrival takes at present.
-            "sure_score": self._sure_score if self._search.state == "exploring" else 0.0,
+            "sure_score": self._sure_score if doubt else 0.0,
         }
         self._status_pub.publish(String(data=json.dumps(status)))
 
