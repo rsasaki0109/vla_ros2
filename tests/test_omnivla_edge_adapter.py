@@ -14,7 +14,7 @@ from vla_ros2.core.errors import AdapterError, MissingDependencyError
 from vla_ros2.core.types import VLAObservation
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from make_house_world import house, robot  # noqa: E402
+from make_house_world import fix_models, house, robot  # noqa: E402
 
 
 def test_registered_and_names_its_extra_when_dependencies_are_missing(
@@ -121,3 +121,25 @@ def test_house_world_conversion() -> None:
     assert "<pose>1 2 0 0 0 0</pose>" in result
     assert "<cast_shadows>0</cast_shadows>" in result
     assert "<pose>3.0 -2.0 0.01 0 0 0.5</pose>" in robot(3.0, -2.0, 0.5)
+
+
+def test_hospital_world_conversion(tmp_path: Path) -> None:
+    world = """<world name="world"><include> <uri>model://sun</uri> </include>
+      <include><uri>model://ground_plane</uri><pose>0 0 -0.1 0 0 0</pose></include>
+      <scene><shadows>1</shadows></scene>
+      <model name="residential_PortraitA_01_1"><include>x</include></model>
+      <model name="Chair_1"><include><uri>model://Chair</uri></include></model></world>"""
+    result = house(world)
+    assert '<world name="default">' in result
+    assert 'type="directional"' in result and "model://sun" not in result
+    assert "ground_plane" not in result and "Portrait" not in result
+    assert "<shadows>0</shadows>" in result
+    assert "<uri>model://Chair</uri>" in result
+
+    (tmp_path / "Desk").mkdir()
+    model = tmp_path / "Desk" / "model.sdf"
+    model.write_text('<model name="Desk"><uri>file://models/Desk/desk.dae</uri></model>')
+    for _ in range(2):  # the demo converts the world for every run
+        fix_models(tmp_path)
+    text = model.read_text()
+    assert text.count("<static>") == 1 and "<uri>model://Desk/desk.dae</uri>" in text

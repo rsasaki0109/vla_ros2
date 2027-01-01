@@ -1,17 +1,19 @@
 #!/usr/bin/env bash
-# Drive a simulated robot through a house by telling it where to go, without a robot or a GPU.
+# Drive a simulated robot through a house, a bookstore or a hospital by telling it where to go, without a robot or a GPU.
 #
 # Usage:
 #   ./scripts/run_navigation_demo.sh                                # the three goals below
 #   ./scripts/run_navigation_demo.sh "blue chair"                   # one goal
 #   ./scripts/run_navigation_demo.sh "refrigerator" "blue chair" "wooden door"
+#   WORLD=hospital ./scripts/run_navigation_demo.sh "wheelchair"
 #
 # Options come after the goals; they are those of scripts/navigate_house.py. The first run installs into .venv-navigation and
 # downloads the models (1.6 GB, into the Hugging Face cache) and the house (0.2 GB, into models/); later
 # runs start directly.
 #
 # Environment:
-#   START="X Y YAW"  where the robot starts (default: "3.0 -2.0 -0.1", beside the living room)
+#   WORLD            house (default), bookstore or hospital; each is downloaded once (0.1 to 0.2 GB)
+#   START="X Y YAW"  where the robot starts (default: see scripts/make_house_world.py)
 #   BOX="X Y"        puts a box there, to see the robot stop in front of it and drive around it
 #   VLA_ROS2_VENV    virtual environment (default: .venv-navigation)
 #
@@ -23,14 +25,11 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VENV_DIR="${VLA_ROS2_VENV:-${ROOT}/.venv-navigation}"
 WORKSPACE="${VENV_DIR}/ros2_ws"
 MODELS="${ROOT}/models"
-HOUSE="${MODELS}/small_house_world"
 CONFIG="${ROOT}/ros2/vla_ros2/config/house_navigation.example.yaml"
 NAV2_CONFIG="${ROOT}/ros2/vla_ros2/config/house_nav2.example.yaml"
 LOGS="${ROOT}/log/navigation_demo"
 ROS_SETUP="/opt/ros/jazzy/setup.bash"
 
-HOUSE_URL="https://github.com/aws-robotics/aws-robomaker-small-house-world"
-HOUSE_COMMIT="ff9631ca6d1db9c1ba656498151464b5ab74aafe"
 TORCH_INDEX="https://download.pytorch.org/whl/cpu"
 
 log() {
@@ -49,12 +48,33 @@ case " $* " in
     ;;
 esac
 
+WORLD="${WORLD:-house}"
+case "${WORLD}" in
+  house)
+    HOUSE="${MODELS}/small_house_world"
+    HOUSE_COMMIT="ff9631ca6d1db9c1ba656498151464b5ab74aafe"
+    default_goals=("refrigerator" "blue chair" "wooden door")
+    ;;
+  bookstore)
+    HOUSE="${MODELS}/bookstore_world"
+    HOUSE_COMMIT="f5a2aaacd5418f9ecfa30f79e788856417f17c13"
+    default_goals=("stool")
+    ;;
+  hospital)
+    HOUSE="${MODELS}/hospital_world"
+    HOUSE_COMMIT="7161eb8448f5cba6a469da7a79ae5d660b0b7f58"
+    default_goals=("wheelchair")
+    ;;
+  *) die "WORLD must be house, bookstore or hospital" ;;
+esac
+HOUSE_URL="https://github.com/aws-robotics/aws-robomaker-$(basename "${HOUSE}" | tr _ -)"
+
 goals=()
 while (($# > 0)) && [[ "$1" != --* ]]; do
   goals+=("$1")
   shift
 done
-((${#goals[@]} > 0)) || goals=("refrigerator" "blue chair" "wooden door")
+((${#goals[@]} > 0)) || goals=("${default_goals[@]}")
 
 # --- What needs sudo is only checked ---
 [[ -f "${ROS_SETUP}" ]] || die "ROS 2 Jazzy is missing; see ros2/WORKSPACE.md"
@@ -104,16 +124,17 @@ mkdir -p "${MODELS}" "${LOGS}"
 rm -f "${LOGS}"/*.log
 if [[ "$(git -C "${HOUSE}" rev-parse HEAD 2>/dev/null)" != "${HOUSE_COMMIT}" ]]; then
   [[ ! -e "${HOUSE}" ]] || die "${HOUSE} is not the expected version; move it away"
-  log "downloading the house (0.2 GB, once)"
+  log "downloading the ${WORLD} (up to 0.2 GB, once)"
   rm -rf "${HOUSE}.part"
   git init -q "${HOUSE}.part"
   git -C "${HOUSE}.part" fetch -q --depth 1 "${HOUSE_URL}" "${HOUSE_COMMIT}"
   git -C "${HOUSE}.part" -c advice.detachedHead=false checkout -q FETCH_HEAD
   mv "${HOUSE}.part" "${HOUSE}"
 fi
-read -r -a start_pose <<<"${START:-3.0 -2.0 -0.1}"
+read -r -a start_pose <<<"${START:+--start ${START}}"
 read -r -a box <<<"${BOX:+--box ${BOX}}"
-python "${ROOT}/scripts/make_house_world.py" "${HOUSE}" --start "${start_pose[@]}" "${box[@]}" >/dev/null
+python "${ROOT}/scripts/make_house_world.py" "${HOUSE}" --world "${WORLD}" \
+  "${start_pose[@]}" "${box[@]}" >/dev/null
 
 log "building the ROS 2 packages"
 python -m colcon --log-base "${WORKSPACE}/log" build --base-paths "${ROOT}/ros2" \
@@ -213,7 +234,7 @@ start sequencer "${WORKSPACE}/install/vla_ros2/lib/vla_ros2/vla_task_sequencer_n
   --ros-args --params-file "${CONFIG}" --params-file "${LOGS}/goals.yaml"
 
 log "loading the models (the first time also downloading them, 1.6 GB); then the robot drives, 15 to 40 s for each goal"
-python "${ROOT}/scripts/navigate_house.py" "${goals[@]}" "$@" >"${LOGS}/navigator.log" 2>&1 &
+python "${ROOT}/scripts/navigate_house.py" "${goals[@]}" --world "${WORLD}" "$@" >"${LOGS}/navigator.log" 2>&1 &
 navigator=$!
 while kill -0 "${navigator}" 2>/dev/null; do
   check

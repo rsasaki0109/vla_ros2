@@ -7,6 +7,7 @@ and weights under the MIT license); it takes about 0.1 s per inference on three 
 ```bash
 ./scripts/run_navigation_demo.sh                 # "refrigerator", then "blue chair", then "wooden door"
 ./scripts/run_navigation_demo.sh "blue chair"    # one goal
+WORLD=hospital ./scripts/run_navigation_demo.sh  # elsewhere, see below
 ```
 
 You need Ubuntu 24.04 with [ROS 2 Jazzy](../ros2/WORKSPACE.md#1-prerequisites), Gazebo and Nav2; no GPU. The
@@ -50,8 +51,34 @@ Later it once took a white cabinet beside the wooden door for the refrigerator; 
   ([video](#driving-around-obstacles)).
 - `"bed"` and `"blue ball"` are not in view from the start: the robot looks for them in the other rooms.
 - For each goal it has 15 minutes; `--timeout 120` after the goals makes that two.
+- If the simulator stops at once and its log says nothing, software rendering may be using instructions that your
+  (virtual) CPU lacks. `export GALLIUM_OVERRIDE_CPU_CAPS=avx` helped on one machine.
 - **Short descriptions work best**, such as "blue chair". `START="3.6 -1.6 -0.3"` starts elsewhere
   (x, y, heading).
+
+## In a bookstore and a hospital
+
+`WORLD=bookstore` and `WORLD=hospital` take the robot to AWS RoboMaker's
+[bookstore](https://github.com/aws-robotics/aws-robomaker-bookstore-world/tree/ros2) and
+[hospital](https://github.com/aws-robotics/aws-robomaker-hospital-world/tree/ros2). Every threshold on this page
+was chosen in the house, and none was changed for them:
+
+| Goal | Start | Reached |
+|---|---|---|
+| "stool", bookstore | the default, or `START="0.4 -3 0"` | 9 of 9 in 0.5 to 2 min |
+| "glass door", bookstore | `START="0 3 1.57"` | 0 of 5 |
+| "wheelchair", hospital | the default | 8 of 10 in 1 to 2 min |
+| "wheelchair", hospital | `START="0 10 0"`, the lobby | 5 of 6 in 1 to 2 min |
+| "wheelchair", hospital | `START="-5 -14 -1.57"`, a far corridor | 0 of 2 in 7 min |
+| "blue chair", hospital | `START="0 10 0"` | 3 of 3 in 0.5 to 3 min |
+| "blue chair", then "wheelchair" | `START="0 10 0"` | 0 of 1: only the chair in 7 min |
+
+The three failures with the wheelchair from the first two starts were before the robot went back to where it had
+lost its goal. It never reported an arrival at the wrong place there. The detector limits what it can find: a glass door scores
+at most 0.19, and a vending machine, a reception desk or a toilet less.
+
+The hospital also contains 43 models by [Open Robotics](https://app.gazebosim.org/OpenRobotics) under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Name them when you publish pictures of it.
 
 ## Finding the goal
 
