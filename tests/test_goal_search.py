@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from vla_ros2.goal_search import GoalSearch, GoalSearchConfig
+from vla_ros2.detour import Pose
+from vla_ros2.goal_search import Glimpses, GoalSearch, GoalSearchConfig
 
 
 def _check(search: GoalSearch, now: float, what: str) -> None:
@@ -158,3 +159,14 @@ def test_trusts_a_low_score_where_it_saw_the_goal_before() -> None:
     for now in (6.0, 7.0):
         search.on_check(now, seen=True, near=False, arrived=False, sure=False)
     assert search.state == "driving"
+
+
+def test_several_sights_of_one_place_are_worth_a_look() -> None:
+    # A wheelchair 7 m away in the simulated hospital, and something else seen twice.
+    sights = [(0.23, (-5.1, 2.0)), (0.22, (-4.9, 2.1)), (0.30, (-5.0, 2.0)), (0.26, (-5.3, 1.3))]
+    other = [(0.31, (3.0, 4.0)), (0.35, (3.2, 4.1))]
+    glimpses = Glimpses()
+    for i, (score, position) in enumerate([*sights[:2], *other, *sights[2:]]):
+        glimpses.add(score, Pose(float(i), 0.0, 8.0, 0.0), position)
+    assert glimpses.take() == (0.30, Pose(4.0, 0.0, 8.0, 0.0), (-5.0, 2.0))
+    assert glimpses.take() is None  # once, and not what it saw only twice

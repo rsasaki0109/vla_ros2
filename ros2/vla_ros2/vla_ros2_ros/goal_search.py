@@ -8,8 +8,9 @@ instruction on until the robot has arrived.
 
 With ``explore``, a full turn that did not show the goal is followed by others elsewhere. This node
 then names the next place in its status, and ``vla_detour_node`` lets Nav2 drive there. If it lost
-the goal on the way to it, it first goes to where the goal was. When nowhere is left, it goes back
-to where the best of the doubtful sights was.
+the goal on the way to it, it first goes to where the goal was, or to where several doubtful sights
+agree that it may be. When nowhere is left, it goes back to where the best of the doubtful sights
+was.
 
 It also remembers from where it saw later goals on its way. When such a goal comes and is not in
 view, it looks from there first.
@@ -35,15 +36,16 @@ from vla_ros2_msgs.msg import VLATaskStatus as VLATaskStatusMsg
 from vla_ros2.core.types import ActionSpec, VLAAction
 from vla_ros2.detour import Pose, PoseHistory, object_position, stand_off
 from vla_ros2.exploration import Explorer, Place
-from vla_ros2.goal_search import GoalSearch, GoalSearchConfig
+from vla_ros2.goal_search import Glimpses, GoalSearch, GoalSearchConfig
 from vla_ros2_ros.converters import action_to_msg, odometry_to_pose
 from vla_ros2_ros.qos import action_qos, instruction_qos, status_qos
 from vla_ros2_ros.spin import spin_node
 
 # vla_detour_node has to answer within this time.
 _ANSWER_SEC = 5.0
-# How far from a lost goal it looks for it again, and how far apart two of them are at least.
-_LOST_STAND_OFF_M = 1.3
+# How far from a lost goal it looks for it again, and how far apart two of them are at least. In the
+# simulated house the detector tells a bed from a sofa best from 1.5 to 2 m.
+_LOST_STAND_OFF_M = 1.7
 _LOST_APART_M = 1.5
 
 
@@ -115,7 +117,8 @@ class GoalSearchNode(Node):
         self._returning = False  # to there, as nowhere else is left
         # What the policy has driven to: the best score, from where, and the position of the object.
         self._followed: tuple[float, Pose, Place] | None = None
-        self._returned: list[Place] = []  # objects that it has lost and gone to
+        self._glimpses = Glimpses()  # of what it did not drive to
+        self._returned: list[Place] = []  # objects that it has lost or glimpsed, and gone to
         self._at_lost = False  # on the way to one, or looking for it there
         # It could not get to where it saw the goal (and whether it is recalled, not lost), and
         # tries again after it has looked from elsewhere; once for each goal.
@@ -169,6 +172,7 @@ class GoalSearchNode(Node):
             self._recalling = False
             self._returning = False
             self._followed, self._returned, self._at_lost = None, [], False
+            self._glimpses.clear()
             self._again, self._tried_again = None, False
         self._goal = msg
         self._goal_at = monotonic()
@@ -192,13 +196,16 @@ class GoalSearchNode(Node):
         pose = self._poses.at(float(check["image_stamp"])) if "image_stamp" in check else None
         if pose is None:
             return
+        distance = check.get("distance_m")
+        position = None
+        if check.get("seen") and not msg.last_check_success and distance is not None:
+            position = object_position(pose, distance, check["bearing_rad"])
         if self._search.state == "driving":
             self._at_lost = False
-            distance = check.get("distance_m")
-            far = check.get("seen") and not msg.last_check_success and distance is not None
-            if far and (self._followed is None or msg.confidence > self._followed[0]):
-                position = object_position(pose, distance, check["bearing_rad"])
+            if position and (self._followed is None or msg.confidence > self._followed[0]):
                 self._followed = (msg.confidence, pose, position)
+        elif position:
+            self._glimpses.add(msg.confidence, pose, position)
         for text, score in sights.items():
             if text not in self._sights or score > self._sights[text][0]:
                 self._sights[text] = (score, (pose.x, pose.y))
@@ -270,7 +277,7 @@ class GoalSearchNode(Node):
             self._explorer.looked_around(robot)
             recall, self._recall = self._recall, None
             self._recalling = recall is not None and math.dist(recall, robot) > 0.5
-            lost = None if self._recalling else self._lost()
+            lost = None if self._recalling else self._lost() or self._glimpsed()
             following = recall if self._recalling else lost
             if following is None and not (self._again and self._looked_elsewhere):
                 following = self._explorer.next_place(robot)
@@ -285,7 +292,9 @@ class GoalSearchNode(Node):
                 x, y = self._target
                 self.get_logger().info(f"not here; it was in view from ({x:.1f}, {y:.1f})")
             elif lost is not None:
-                self.get_logger().info(f"lost it; looking from ({lost[0]:.1f}, {lost[1]:.1f})")
+                self.get_logger().info(
+                    f"it may be near; looking from ({lost[0]:.1f}, {lost[1]:.1f})"
+                )
             elif self._target is not None:
                 x, y = self._target
                 self.get_logger().info(f"not here; looking from ({x:.1f}, {y:.1f}) next")
@@ -310,9 +319,19 @@ class GoalSearchNode(Node):
         """In front of what the policy drove to without getting there; only once for each."""
 
         followed, self._followed = self._followed, None
-        if followed is None:
-            return None
-        _, pose, position = followed
+        return self._in_front_of(followed) if followed is not None else None
+
+    def _glimpsed(self) -> Place | None:
+        """In front of what it saw several times, but never well enough to drive to."""
+
+        while (glimpse := self._glimpses.take()) is not None:
+            place = self._in_front_of(glimpse)
+            if place is not None:
+                return place
+        return None
+
+    def _in_front_of(self, sight: tuple[float, Pose, Place]) -> Place | None:
+        _, pose, position = sight
         if any(math.dist(position, other) < _LOST_APART_M for other in self._returned):
             return None
         self._returned.append(position)

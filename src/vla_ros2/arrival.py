@@ -106,7 +106,14 @@ class NearFromStart:
     def reached(self, position: tuple[float, float]) -> None:
         self._reached[self._goal] = position
 
-    def update(self, pose: Pose, score: float, distance_m: float, bearing: float) -> bool:
+    def update(
+        self,
+        pose: Pose,
+        score: float,
+        distance_m: float,
+        bearing: float,
+        sure_score: float = 0.0,
+    ) -> bool:
         config = self.config
         start = self._start
         if start is None or math.dist((pose.x, pose.y), (start.x, start.y)) > config.moved_m:
@@ -127,7 +134,8 @@ class NearFromStart:
             return math.dist(position, other) <= config.same_object_m
 
         # Just at near_m, some sights of the same object are near and others are not.
-        near = sum(s >= config.min_score and near and same(p) for s, p, near in self._sights)
+        enough = max(config.min_score, sure_score)
+        near = sum(s >= enough and near and same(p) for s, p, near in self._sights)
         other = max((s for s, p, near in self._sights if not near and not same(p)), default=0.0)
         if (
             best < max(config.near_start_score, config.near_start_ratio * other)
@@ -183,7 +191,8 @@ class ArrivalJudge:
         """Add one check; returns whether this one says that the object is near.
 
         ``pose`` is where the robot was when the image was taken. ``sure_score`` is for a robot that
-        does not drive to the object but only passes by: two sights on the way must have this score.
+        does not drive to the object but only passes by, or came to have a closer look at something
+        doubtful: two sights must have this score.
         """
 
         self.seen = score >= self.config.min_score and (self.config.min_m <= distance_m < math.inf)
@@ -226,7 +235,7 @@ class ArrivalJudge:
             else:
                 self._doubted = True
         if pose is not None:
-            if self._near_start.update(pose, score, distance_m, bearing):
+            if self._near_start.update(pose, score, distance_m, bearing, sure_score):
                 self.phase = "arrived"
             if self.arrived and near:
                 self._near_start.reached(object_position(pose, distance_m, bearing))

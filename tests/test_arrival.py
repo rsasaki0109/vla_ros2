@@ -243,3 +243,14 @@ def test_driving_away_starts_the_look_around_again() -> None:
     assert not _look_around(judge, {1.0: (0.3, 1.2)}, turn=4.0)
     assert not _look_around(judge, {}, at=(2.0, 0.0), turn=4.0)
     assert not _look_around(judge, {}, at=(2.0, 0.0))
+
+
+def test_a_closer_look_needs_two_sure_sights() -> None:
+    # Scores of a sofa, which was asked to be a bed, and of a bed.
+    for scores, arrives in (((0.57, 0.25), False), ((0.47, 0.24), False), ((0.57, 0.48), True)):
+        judge = ArrivalJudge()
+        for i in range(40):
+            score, distance = (scores[i - 10], 0.95) if i in (10, 11) else (0.05, math.inf)
+            pose = Pose(float(i), 0.0, 0.0, 0.25 * i)
+            judge.update(score, distance, pose=pose, sure_score=0.45, bearing=-0.25 * (i - 10))
+        assert judge.arrived is arrives

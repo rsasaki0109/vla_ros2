@@ -26,7 +26,7 @@ PREFIX = "/house"
 GOALS = {
     "house": {
         "refrigerator": [(8.70, -1.03)],
-        "blue chair": [(7.12, 0.21), (6.26, 0.22)],
+        "blue chair": [(7.12, 0.21), (6.26, 0.22), (6.07, 1.68), (7.0, 1.67), (-8.27, 1.92)],
         "wooden door": [(6.00, -5.55)],
         # Not in sight from where the robot starts.
         "blue ball": [(3.3, 4.2), (-6.9, -4.2)],
