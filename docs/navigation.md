@@ -17,10 +17,10 @@ models and the house, about 3.5 GB in total. The house is
 ```text
 vla_task_sequencer_node   the next goal                                     -> /house/goal
 vla_arrival_node          goal + camera: in view? how far? arrived?         -> /house/task_status
-vla_goal_search_node      turns until the goal is in view, then passes it on -> /house/instruction
+vla_goal_search_node      turns until the goal is in view, or looks elsewhere -> /house/instruction
 vla_runtime_node          instruction + camera: OmniVLA-edge, 3 actions/s   -> /house/action
 vla_controller_bridge_node                                                  -> /house/cmd_vel_policy
-vla_detour_node           the policy's velocity, or Nav2's when it is stuck -> /house/cmd_vel_raw
+vla_detour_node           the policy's velocity; Nav2's if stuck or exploring -> /house/cmd_vel_raw
 vla_obstacle_stop_node    stops in front of what the laser scanner sees     -> /house/cmd_vel
 ```
 
@@ -44,9 +44,11 @@ drives; once it drove past a chair and lost it.
 
 With `odom_topic` for `vla_arrival_node` (see below), it reached every goal in 11 of 11 drives, 30 goals in all.
 Four of them began right in front of a goal, or of something that passes for one.
+Since then there was one wrong arrival: beside the wooden door it took something near for the refrigerator.
 
 - `BOX="5.0 -2.35"` puts a box in the way: the robot stops 8 cm in front of it, and Nav2 drives around it.
-- **It does not explore.** The robot turns on the spot; a goal in another room is not found.
+- `"bed"` and `"blue ball"` are not in view from the start: the robot looks for them in the other rooms.
+- For each goal it has 15 minutes; `--timeout 120` after the goals makes that two.
 - **Short descriptions work best**, such as "blue chair". `START="3.6 -1.6 -0.3"` starts elsewhere
   (x, y, heading).
 
@@ -61,6 +63,33 @@ way, it searches again.
 How sure the detector is depends on the object: in this house a door scores about 0.5, but a refrigerator 5 m
 away only 0.1 to 0.2. A lower limit for everything would take many other things for a door. So the first full
 turn asks for a score of 0.15 (`min_score`), and only if that finds nothing, 0.10 (`maybe_score`) is enough.
+
+With `explore: true`, as in the demo, a full turn in vain is not the end. The node remembers what the laser
+scanner has seen and where the robot has looked around, picks the place that shows the most new floor for the
+time it takes, and `vla_detour_node` lets Nav2 drive there. Then the robot turns again, and so on. It needs no
+map made beforehand, and OmniVLA-edge still drives to the goal once it is in view.
+
+The more the robot sees, the more there is that resembles its goal. Away from where it began it therefore only
+follows a sight with a score of 0.45 (`sure_score`). When nowhere else is left, it goes back to where the best
+of the lower scores was and follows that.
+
+Drives in the house:
+
+| Goal, not in view from the start | Reached | Time |
+|---|---|---|
+| "bed" | 8 of 8 | 1.5 to 4 min |
+| "blue ball" | 5 of 5 | about 1.5 min |
+| "refrigerator", from the bedroom side | 2 of 2 | 9 and 12 min |
+
+The refrigerator takes long because it never scores 0.45: the robot first looks everywhere else. With a
+limit of 7 minutes it got there in only 1 of 8 drives. A goal that is in view from the start takes as
+long as before.
+
+- It needs `vla_detour_node` with Nav2, a laser scanner that sees all around, and odometry. Their time stamps
+  must come from the same clock.
+- Nav2 gets points at most 6 m away (`explore_step_m`), which must be inside its global costmap.
+- It remembers 40 x 40 m around its start, and drifting odometry blurs that.
+- It sees only as well as the detector: a white sofa can pass for a bed.
 
 The node publishes turning actions only with `dry_run: false`; like everywhere, the default is `true`.
 

@@ -106,3 +106,46 @@ def test_rejects_impossible_settings() -> None:
         GoalSearchConfig(full_turn_sec=0.0)
     with pytest.raises(ValueError, match="lost_sec"):
         GoalSearchConfig(lost_sec=0.0)
+
+
+def test_looks_elsewhere_after_a_full_turn() -> None:
+    search = GoalSearch(GoalSearchConfig(full_turn_sec=3.0, lost_sec=2.0, explore=True))
+    states = _run(search, "none none none none none maybe")
+    assert states == ["looking", "turning", "turning", "turning", "exploring", "exploring"]
+    assert not search.turn(5.0)
+    # On the way: what resembles the goal is not enough, but it confirms a clear sight.
+    for now, sure, state in ((6.0, False, "exploring"), (7.0, True, "exploring")):
+        search.on_check(now, seen=True, near=False, arrived=False, sure=sure)
+        assert search.state == state
+    search.on_check(8.0, seen=True, near=False, arrived=False, sure=False)
+    assert search.state == "driving"
+    for now in (11.0, 14.0):  # and to keep driving
+        search.on_check(now, seen=True, near=False, arrived=False, sure=False)
+        assert search.state == "driving"
+
+
+def test_looks_around_again_at_the_next_place_until_there_is_none() -> None:
+    search = GoalSearch(GoalSearchConfig(full_turn_sec=3.0, explore=True))
+    _run(search, "none none none none none")
+    search.look_again()
+    assert search.state == "looking"
+    for now in (6.0, 7.0):
+        search.on_check(now, seen=True, near=False, arrived=False, sure=False)
+    assert search.state == "turning"
+    search.stay()
+    assert _run(search, "none none none none none maybe")[-2:] == ["turning", "driving"]
+    search.reset()  # a new goal: everything from the start
+    assert _run(search, "none none none none none")[-1] == "exploring"
+
+
+def test_follows_a_doubtful_sight_once_before_it_looks_elsewhere() -> None:
+    search = GoalSearch(GoalSearchConfig(full_turn_sec=3.0, lost_sec=1.0, explore=True))
+    states = _run(search, "none none maybe none none none maybe")
+    assert states[-3:] == ["turning", "turning", "driving"]
+    for now in (8.0, 9.0):  # it was something else
+        search.on_check(now, seen=False, near=False, arrived=False)
+    assert search.state == "looking"
+    assert _run(search, "none none maybe none none")[-1] == "exploring"
+
+    search.reset()  # not seen again in the second turn
+    assert _run(search, "none none maybe none none none none none")[-1] == "exploring"

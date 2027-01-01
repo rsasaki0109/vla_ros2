@@ -45,6 +45,10 @@ vla_goal_search_node:
     action_topic: /house/action
     search_status_topic: /house/search_status
     turn_rate: 0.4
+    explore: true
+    scan_topic: /house/scan
+    odom_topic: /house/odom
+    detour_status_topic: /house/detour
 vla_task_sequencer_node:
   ros__parameters:
     instruction_topic: /house/goal
@@ -78,5 +82,6 @@ vla_detour_node:
     goal_topic: /house/goal
     task_status_topic: /house/task_status
     obstacle_status_topic: /house/obstacle_stop
+    search_status_topic: /house/search_status
     odom_topic: /house/odom
     detour_status_topic: /house/detour

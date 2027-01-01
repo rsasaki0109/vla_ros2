@@ -21,6 +21,9 @@ All notable changes to `vla_ros2` are documented here.
 - `vla_detour_node` lets Nav2 drive around an obstacle in front of which the policy is stuck, to where the
   goal was last seen. `vla_arrival_node` also reports the direction of the object and the time of the image.
   The navigation demo now needs Nav2 (`apt` packages; the script names them).
+- `vla_goal_search_node` with `explore: true` looks for a goal in other rooms. After a full turn in vain,
+  `vla_detour_node` lets Nav2 drive to a place from which the camera can see more, without a map made
+  beforehand. The navigation demo uses it.
 - `vla_cpp`: Evo-1 GGUFs (`model: evo1`), checked in the LIBERO simulator through ROS 2
   (`libero_evo1.example.yaml`, `libero_ros2_bridge.py --binary-gripper`).
 - `vla_cpp`: `vision_gguf` encodes the images on OpenVINO (`[vla-cpp-openvino]`,

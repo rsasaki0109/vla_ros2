@@ -5,6 +5,10 @@
 While it searches, the runtime gets no instruction and stays idle, and this node publishes turning
 actions instead, unless ``dry_run`` is set (the default). Once the goal is in view it passes the
 instruction on until the robot has arrived.
+
+With ``explore``, a full turn that did not show the goal is followed by others elsewhere. This node
+then names the next place in its status, and ``vla_detour_node`` lets Nav2 drive there. When nowhere
+is left, it goes back to where the best of the doubtful sights was.
 """
 
 from __future__ import annotations
@@ -15,17 +19,25 @@ from time import monotonic
 from typing import Any
 
 import numpy as np
+from nav_msgs.msg import Odometry
 from rclpy.node import Node
+from rclpy.qos import qos_profile_sensor_data
+from sensor_msgs.msg import LaserScan
 from std_msgs.msg import String
 from vla_ros2_msgs.msg import VLAAction as VLAActionMsg
 from vla_ros2_msgs.msg import VLAInstruction as VLAInstructionMsg
 from vla_ros2_msgs.msg import VLATaskStatus as VLATaskStatusMsg
 
 from vla_ros2.core.types import ActionSpec, VLAAction
+from vla_ros2.detour import PoseHistory
+from vla_ros2.exploration import Explorer, Place
 from vla_ros2.goal_search import GoalSearch, GoalSearchConfig
-from vla_ros2_ros.converters import action_to_msg
+from vla_ros2_ros.converters import action_to_msg, odometry_to_pose
 from vla_ros2_ros.qos import action_qos, instruction_qos, status_qos
 from vla_ros2_ros.spin import spin_node
+
+# vla_detour_node has to answer within this time.
+_ANSWER_SEC = 5.0
 
 
 class GoalSearchNode(Node):
@@ -42,6 +54,19 @@ class GoalSearchNode(Node):
         self.declare_parameter("lost_sec", 5.0)
         self.declare_parameter("stale_goal_sec", 3.0)
         self.declare_parameter("publish_hz", 5.0)
+        # Look elsewhere when the goal is not in view. Needs vla_detour_node with Nav2, a laser
+        # scanner and odometry, all with time stamps from the same clock.
+        self.declare_parameter("explore", False)
+        self.declare_parameter("scan_topic", "/scan")
+        self.declare_parameter("scanner_pose", [0.0, 0.0, 0.0])  # x, y, yaw on the robot
+        # Nearer than this the scanner sees the robot itself. 0: only the range_min of the scan.
+        self.declare_parameter("min_range_m", 0.0)
+        self.declare_parameter("odom_topic", "/odom")
+        self.declare_parameter("detour_status_topic", "/vla/detour")
+        # Nav2 plans no further than its costmap reaches, so it gets points on the way.
+        self.declare_parameter("explore_step_m", 6.0)
+        # Away from where it began, the detector must be this sure before the robot follows it.
+        self.declare_parameter("sure_score", 0.45)
 
         def value(name: str) -> Any:
             return self.get_parameter(name).value
@@ -53,7 +78,9 @@ class GoalSearchNode(Node):
             raise ValueError("turn_rate must not be 0")
         self._search = GoalSearch(
             GoalSearchConfig(
-                full_turn_sec=2 * math.pi / abs(turn_rate), lost_sec=float(value("lost_sec"))
+                full_turn_sec=2 * math.pi / abs(turn_rate),
+                lost_sec=float(value("lost_sec")),
+                explore=bool(value("explore")) and not self._dry_run,
             )
         )
         self._turn = VLAAction(
@@ -68,6 +95,31 @@ class GoalSearchNode(Node):
         )
         self._goal: VLAInstructionMsg | None = None
         self._goal_at = 0.0
+        self._sure_score = float(value("sure_score"))
+        self._explorer = Explorer()
+        self._poses = PoseHistory()
+        self._step_m = float(value("explore_step_m"))
+        self._target: Place | None = None  # to look around next
+        self._place: Place | None = None  # there, or a point on the way
+        self._best: tuple[float, Place] | None = None  # the best sight so far, and from where
+        self._returning = False  # to there, as nowhere else is left
+        self._place_at = 0.0  # when it was chosen, or vla_detour_node last confirmed it
+        if self._search.config.explore:
+            x, y, yaw = (float(v) for v in value("scanner_pose"))
+            self._mount = (x, y, yaw)
+            self._min_range = float(value("min_range_m"))
+            self.create_subscription(
+                Odometry,
+                str(value("odom_topic")),
+                lambda msg: self._poses.add(odometry_to_pose(msg)),
+                qos_profile_sensor_data,
+            )
+            self.create_subscription(
+                LaserScan, str(value("scan_topic")), self._scan_cb, qos_profile_sensor_data
+            )
+            self.create_subscription(
+                String, str(value("detour_status_topic")), self._detour_cb, status_qos(10)
+            )
 
         self.create_subscription(
             VLAInstructionMsg, str(value("goal_topic")), self._goal_cb, instruction_qos(10)
@@ -91,6 +143,9 @@ class GoalSearchNode(Node):
         current = self._goal
         if current is None or (msg.text, msg.task_id) != (current.text, current.task_id):
             self._search.reset()
+            self._explorer.new_goal()
+            self._place = self._target = self._best = None
+            self._returning = False
         self._goal = msg
         self._goal_at = monotonic()
 
@@ -105,12 +160,96 @@ class GoalSearchNode(Node):
             maybe=bool(check.get("maybe", False)),
             near=msg.last_check_success,
             arrived=msg.success,
+            sure=msg.confidence >= self._sure_score,
         )
+        sight = check.get("seen") or check.get("maybe")
+        if sight and not msg.last_check_success and "image_stamp" in check:
+            pose = self._poses.at(float(check["image_stamp"]))
+            if pose is not None and (self._best is None or msg.confidence > self._best[0]):
+                self._best = (msg.confidence, (pose.x, pose.y))
+
+    def _scan_cb(self, msg: LaserScan) -> None:
+        pose = self._poses.at(msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9)
+        if pose is None:
+            return
+        x, y, yaw = self._mount
+        c, s = math.cos(pose.yaw), math.sin(pose.yaw)
+        self._explorer.add_scan(
+            (pose.x + c * x - s * y, pose.y + s * x + c * y, pose.yaw + yaw),
+            np.asarray(msg.ranges),
+            msg.angle_min,
+            msg.angle_increment,
+            max(msg.range_min, self._min_range),
+            msg.range_max,
+        )
+
+    def _detour_cb(self, msg: String) -> None:
+        """How the drive to the next place is getting on."""
+
+        if self._place is None or self._search.state != "exploring":
+            return
+        status = json.loads(msg.data)
+        if status.get("exploring") == list(self._place):
+            self._place_at = monotonic()
+        explored = status.get("explored")
+        if explored is None or explored["place"] != list(self._place):
+            return
+        on_the_way = self._place != self._target
+        self._place = None
+        if explored["reached"] and on_the_way:
+            return
+        if self._returning:
+            self._search.stay()
+        elif explored["reached"]:
+            self._search.look_again()
+        elif self._target is not None:
+            self._explorer.avoid(self._target)
+        self._target = None
+
+    def _explore(self, now: float) -> None:
+        pose = self._poses.last
+        if self._place is not None:
+            if now - self._place_at > _ANSWER_SEC:
+                self.get_logger().warning("vla_detour_node does not drive; not exploring")
+                self._place = self._target = None
+                self._search.stay()
+            return
+        if pose is None:
+            self._search.stay()
+            return
+        robot = (pose.x, pose.y)
+        if self._target is None:
+            self._explorer.looked_around(robot)
+            self._target = self._explorer.next_place(robot)
+            best = self._best
+            if self._target is not None:
+                x, y = self._target
+                self.get_logger().info(f"not here; looking from ({x:.1f}, {y:.1f}) next")
+            elif best is not None and math.dist(best[1], robot) > 0.5:
+                self._target, self._returning = best[1], True
+                x, y = self._target
+                self.get_logger().info(f"nowhere else to look; back to ({x:.1f}, {y:.1f})")
+            else:
+                self.get_logger().info("nowhere else to look")
+                self._search.stay()
+                return
+        self._place = self._explorer.towards(robot, self._target, self._step_m)
+        self._place_at = now
+        if self._place is None:  # no way there any more
+            if self._returning:
+                self._search.stay()
+            else:
+                self._explorer.avoid(self._target)
+            self._target = None
 
     def _tick(self) -> None:
         now = monotonic()
         if self._goal is None or now - self._goal_at > self._stale_goal_sec:
             return  # no goal any more: publish nothing, and the robot stops
+        if self._search.state == "exploring":
+            self._explore(now)
+        else:
+            self._place = self._target = None
         if self._search.turn(now) and not self._dry_run:
             self._action_pub.publish(
                 action_to_msg(
@@ -127,6 +266,7 @@ class GoalSearchNode(Node):
             "state": self._search.state,
             "goal": self._goal.text,
             "task_id": self._goal.task_id,
+            "explore": self._place,
         }
         self._status_pub.publish(String(data=json.dumps(status)))
 

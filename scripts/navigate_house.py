@@ -27,6 +27,10 @@ GOALS = {
     "refrigerator": [(8.70, -1.03)],
     "blue chair": [(7.12, 0.21), (6.26, 0.22)],
     "wooden door": [(6.00, -5.55)],
+    # Not in sight from where the robot starts.
+    "blue ball": [(3.3, 4.2), (-6.9, -4.2)],
+    "bed": [(-6.2, 2.0)],
+    "orange chair": [(-8.3, -4.5), (-1.4, 4.1), (-0.6, 4.1), (0.3, 4.1)],
 }
 REST_SEC = 2.0  # to let the robot come to rest at the last goal
 
@@ -105,7 +109,7 @@ def distance(goal: str, pose: tuple[float, float, float, float]) -> float | None
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("goals", nargs="+")
-    parser.add_argument("--timeout", type=float, default=90.0, help="seconds for each goal")
+    parser.add_argument("--timeout", type=float, default=900.0, help="seconds for each goal")
     parser.add_argument("--startup-timeout", type=float, default=120.0)
     parser.add_argument("--save", type=Path, help="save the run for record_navigation.py")
     args = parser.parse_args()
