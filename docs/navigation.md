@@ -130,6 +130,8 @@ ros2 run vla_ros2 vla_arrival_node --ros-args \
   is no longer found.
 - The robot must have seen the object further away: twice clearly, or doubtfully and then coming nearer
   without a jump. What is already near when the instruction comes is often the previous goal.
+- After at least 5 such sights in a row, over at least 2 m, a score of 0.10 is enough from close by: a
+  refrigerator scored 0.27 from 3.4 m, but only 0.14 from 0.9 m.
 - With `odom_topic`, something near from the start counts after the robot has looked all around: when the best
   sight is near, scores at least 0.28 and 3.5 times as much as any sight further away, and is not where the
   robot arrived at another goal before. At 24 places in this house that served to check these numbers,
