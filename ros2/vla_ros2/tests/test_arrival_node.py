@@ -50,6 +50,7 @@ def ros(monkeypatch: pytest.MonkeyPatch):
         "camera_horizontal_fov_rad": 1.9,
         "check_hz": 50.0,
         "odom_topic": "/odom",
+        "search_status_topic": "/vla/search_status",
     }
     rclpy.init(args=["--ros-args"] + [a for k, v in overrides.items() for a in ("-p", f"{k}:={v}")])
     node = arrival.ArrivalNode()
@@ -140,6 +141,27 @@ def test_reports_later_goals_that_are_in_view(ros, monkeypatch: pytest.MonkeyPat
         images.publish(image)
         executor.spin_once(timeout_sec=0.02)
     assert json.loads(statuses[-1].metadata_json)["others"] == {"bed": 0.4}
+
+
+def test_asks_for_a_clearer_sight_while_the_robot_explores(ros) -> None:
+    executor, probe = ros
+    statuses: list[VLATaskStatus] = []
+    probe.create_subscription(VLATaskStatus, "/vla/task_status", statuses.append, status_qos(50))
+    images = probe.create_publisher(Image, "/camera/image_raw", image_qos())
+    instructions = probe.create_publisher(String, "/vla/instruction", instruction_qos(10))
+    searches = probe.create_publisher(String, "/vla/search_status", status_qos(10))
+    image = Image(height=64, width=64, encoding="rgb8", step=192, data=bytes(64 * 64 * 3))
+    search = {"goal": "blue chair", "task_id": "", "sure_score": 0.45}
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and sum(s.last_check_success for s in statuses) < 6:
+        instructions.publish(String(data="blue chair"))
+        searches.publish(String(data=json.dumps(search)))
+        if statuses or probe.count_subscribers("/vla/search_status"):
+            images.publish(image)
+        executor.spin_once(timeout_sec=0.02)
+    assert "approaching" in [status.answer_text for status in statuses]
+    assert sum(s.last_check_success for s in statuses) >= 6  # near, but it scores only 0.4
+    assert not any(status.success for status in statuses)
 
 
 def test_camera_is_required() -> None:

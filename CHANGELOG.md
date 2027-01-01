@@ -27,6 +27,8 @@ All notable changes to `vla_ros2` are documented here.
 - The robot remembers from where it saw a later goal on its way, and looks there first when the goal comes.
   `vla_task_sequencer_node` names the later goals in `metadata_json` (`next`), `vla_arrival_node` reports
   those in view (`others`), and `vla_goal_search_node` with `explore: true` uses them.
+- `vla_arrival_node` with `search_status_topic` asks for two clear sights while the robot explores, so that it
+  does not stop at something similar that it only passes.
 - `vla_cpp`: Evo-1 GGUFs (`model: evo1`), checked in the LIBERO simulator through ROS 2
   (`libero_evo1.example.yaml`, `libero_ros2_bridge.py --binary-gripper`).
 - `vla_cpp`: `vision_gguf` encodes the images on OpenVINO (`[vla-cpp-openvino]`,

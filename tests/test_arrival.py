@@ -121,6 +121,39 @@ def test_follows_an_object_with_low_scores_until_it_is_near() -> None:
     assert not _arrives(*way, lost, lost, (0.2, 1.3), (0.2, 1.1))
 
 
+def test_passing_something_similar_is_not_an_arrival() -> None:
+    # Scores from the simulated house: a white sofa, and the bed.
+    sofa = [(0.17, 2.7), (0.31, 2.1), (0.21, 2.0), (0.31, 1.7), (0.41, 1.4), (0.46, 1.2)]
+    bed = [(0.40, 2.6), (0.47, 2.1), (0.47, 1.8), (0.33, 1.4), (0.33, 1.2)]
+    for way, arrives in ((sofa, False), (bed, True)):
+        judge = ArrivalJudge()
+        for score, distance in way:
+            judge.update(score, distance, sure_score=0.45)
+        assert judge.arrived == arrives
+    # Two clear sights count also after it came near.
+    judge = ArrivalJudge()
+    for score, distance in [
+        (0.38, 2.0),
+        (0.43, 1.7),
+        (0.43, 1.4),
+        (0.40, 1.3),
+        (0.62, 1.2),
+        (0.59, 0.9),
+    ]:
+        judge.update(score, distance, sure_score=0.45)
+    assert judge.arrived
+    # Standing beside the sofa afterwards does not count either, but a new approach does.
+    judge = ArrivalJudge()
+    for score, distance in sofa:
+        judge.update(score, distance, sure_score=0.45)
+    for _ in range(5):
+        judge.update(0.36, 1.2)
+    assert not judge.arrived
+    for score, distance in sofa:
+        judge.update(score, distance)
+    assert judge.arrived
+
+
 def _look_around(
     judge: ArrivalJudge,
     things: dict[float, tuple[float, float]],
