@@ -68,3 +68,11 @@ def test_resolve_steps_priority_and_planner_fallback() -> None:
         resolve_steps(steps=[""], goal="g")  # no planner
     with pytest.raises(ValueError):
         resolve_steps(steps_json='{"a": 1}')
+
+
+def test_upcoming_goals_do_not_repeat() -> None:
+    sequencer = TaskSequencer(["bed", "ball", "bed", "chair", "ball"])
+    sequencer.start(0.0)
+    assert sequencer.upcoming == ["ball", "chair"]
+    step = sequencer.on_success("seq-0-0", 1.0)
+    assert step is not None and sequencer.upcoming == ["bed", "chair"]

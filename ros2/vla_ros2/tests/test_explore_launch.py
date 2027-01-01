@@ -61,6 +61,7 @@ class TestExplore(unittest.TestCase):
         self.instructions: list[VLAInstruction] = []
         self.at = (1.0, 2.0)
         self.wall = math.inf  # as far away as this, all around
+        self.others: dict[str, float] = {}  # later goals in view
         self.explored: dict | None = None
         create = self.node.create_subscription
         create(String, "/vla/search_status", self._status_cb, status_qos(10))
@@ -112,7 +113,11 @@ class TestExplore(unittest.TestCase):
                     task_id="a",
                     confidence=score,
                     metadata_json=json.dumps(
-                        {"seen": score >= 0.15, "image_stamp": now.nanoseconds * 1e-9}
+                        {
+                            "seen": score >= 0.15,
+                            "image_stamp": now.nanoseconds * 1e-9,
+                            "others": self.others,
+                        }
                     ),
                 )
             )
@@ -164,4 +169,25 @@ class TestExplore(unittest.TestCase):
         self.explored = {"place": [1.0, 2.0], "reached": True}
         self._until(
             lambda: "sofa" in [msg.text for msg in self.instructions], score=0.2, text="sofa"
+        )
+
+    def test_first_looks_from_where_it_saw_the_goal_before(self) -> None:
+        self.at = (1.0, 2.0)
+        self.others = {"lamp": 0.25}
+        later = time.monotonic() + 0.5
+        self._until(lambda: time.monotonic() > later, text="table")
+        self.at, self.others = (4.0, 2.0), {"lamp": 0.2}  # not as good
+        later = time.monotonic() + 0.5
+        self._until(lambda: time.monotonic() > later, text="table")
+        self.others = {}
+        self._until(
+            lambda: self.status.get("goal") == "lamp" and self.status["explore"] is not None,
+            text="lamp",
+        )
+        self.assertEqual(self.status["explore"], [1.0, 2.0])
+        self.at = (1.0, 2.0)
+        self.explored = {"place": [1.0, 2.0], "reached": True}
+        # There, a score is enough that would be too low elsewhere.
+        self._until(
+            lambda: "lamp" in [msg.text for msg in self.instructions], score=0.2, text="lamp"
         )

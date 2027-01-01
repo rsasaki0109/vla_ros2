@@ -149,3 +149,12 @@ def test_follows_a_doubtful_sight_once_before_it_looks_elsewhere() -> None:
 
     search.reset()  # not seen again in the second turn
     assert _run(search, "none none maybe none none none none none")[-1] == "exploring"
+
+
+def test_trusts_a_low_score_where_it_saw_the_goal_before() -> None:
+    search = GoalSearch(GoalSearchConfig(full_turn_sec=3.0, explore=True))
+    assert _run(search, "none none none none none")[-1] == "exploring"
+    search.look_again(known=True)
+    for now in (6.0, 7.0):
+        search.on_check(now, seen=True, near=False, arrived=False, sure=False)
+    assert search.state == "driving"

@@ -26,16 +26,20 @@ from vla_ros2.arrival import Detection  # noqa: E402
 
 
 class _FakeDetector:
-    """The object fills more of the image with every check; "sofa" is near all the time."""
+    """The object fills more of the image with every check; "sofa" is near all the time.
+
+    "bed" is in view, and "ghost" scores too little.
+    """
 
     model_id = "fake"
 
     def __init__(self, **_: object) -> None:
         self.bottom = 0.5
 
-    def detect(self, image: object, description: str) -> Detection:
-        self.bottom = 0.7 if description == "sofa" else min(self.bottom + 0.02, 0.7)
-        return Detection(0.4, (0.4, 0.1, 0.6, self.bottom))
+    def detect_all(self, image: object, descriptions: list[str]) -> list[Detection]:
+        self.bottom = 0.7 if descriptions[0] == "sofa" else min(self.bottom + 0.02, 0.7)
+        box = (0.4, 0.1, 0.6, self.bottom)
+        return [Detection(0.05 if d == "ghost" else 0.4, box) for d in descriptions]
 
 
 @pytest.fixture
@@ -117,6 +121,25 @@ def test_at_the_goal_from_the_start(ros) -> None:
     run(0.0, lambda: len(statuses) >= 10)
     assert statuses[-1].last_check_success and not any(s.success for s in statuses)
     run(2.0, lambda: statuses[-1].success)
+
+
+def test_reports_later_goals_that_are_in_view(ros, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert arrival._next_goals("") == arrival._next_goals("no json") == []
+    assert arrival._next_goals("[1]") == arrival._next_goals('{"next": "bed"}') == []
+    assert len(arrival._next_goals(json.dumps({"next": ["a", "b"] * 20}))) <= 8
+
+    executor, probe = ros
+    node = next(n for n in executor.get_nodes() if n.get_name() == "vla_arrival_node")
+    statuses: list[VLATaskStatus] = []
+    probe.create_subscription(VLATaskStatus, "/vla/task_status", statuses.append, status_qos(50))
+    images = probe.create_publisher(Image, "/camera/image_raw", image_qos())
+    image = Image(height=64, width=64, encoding="rgb8", step=192, data=bytes(64 * 64 * 3))
+    node._set_goal("sofa", "a", json.dumps({"next": ["bed", "ghost"]}))
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline and not statuses:
+        images.publish(image)
+        executor.spin_once(timeout_sec=0.02)
+    assert json.loads(statuses[-1].metadata_json)["others"] == {"bed": 0.4}
 
 
 def test_camera_is_required() -> None:

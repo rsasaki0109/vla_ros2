@@ -62,6 +62,14 @@ class TaskSequencer:
             task_id=f"{self.task_id_prefix}-{self.index}-{self.attempt}",
         )
 
+    @property
+    def upcoming(self) -> list[str]:
+        """The instructions after the current one, without repetitions of any."""
+
+        later = dict.fromkeys(self.steps[self.index + 1 :])
+        later.pop(self.steps[self.index], None)
+        return list(later)
+
     def start(self, now: float) -> SequenceStep:
         self.state = "running"
         self.index = 0

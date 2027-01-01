@@ -26,6 +26,21 @@ from vla_ros2_ros.converters import odometry_to_pose, ros_image_to_numpy
 from vla_ros2_ros.qos import image_qos, instruction_qos, status_qos
 from vla_ros2_ros.spin import spin_node
 
+_MAX_NEXT = 8
+
+
+def _next_goals(metadata_json: str) -> list[str]:
+    """What vla_task_sequencer_node says will come after the present goal."""
+
+    try:
+        metadata = json.loads(metadata_json or "{}")
+    except ValueError:
+        return []
+    goals = metadata.get("next") if isinstance(metadata, dict) else None
+    if not isinstance(goals, list):
+        return []
+    return [goal for goal in goals if isinstance(goal, str) and goal][:_MAX_NEXT]
+
 
 class ArrivalNode(Node):
     def __init__(self) -> None:
@@ -72,6 +87,7 @@ class ArrivalNode(Node):
         self._image: Image | None = None
         self._image_received_at = -math.inf
         self._goal = ("", "")  # instruction, task_id
+        self._next: list[str] = []  # later goals, which it may see on the way
         self._checks = 0
         self._status: VLATaskStatusMsg | None = None  # the arrival, for repeating it
         self._last_check_at = -math.inf
@@ -92,7 +108,7 @@ class ArrivalNode(Node):
             self.create_subscription(
                 VLAInstructionMsg,
                 instruction_topic,
-                lambda msg: self._set_goal(msg.text, msg.task_id),
+                lambda msg: self._set_goal(msg.text, msg.task_id, msg.metadata_json),
                 instruction_qos(10),
             )
         else:
@@ -112,18 +128,22 @@ class ArrivalNode(Node):
         self._image = msg
         self._image_received_at = monotonic()
 
-    def _set_goal(self, text: str, task_id: str) -> None:
+    def _set_goal(self, text: str, task_id: str, metadata_json: str = "") -> None:
         goal = (text.strip(), task_id)
         if goal != self._goal:
             self._goal = goal
+            self._next = _next_goals(metadata_json)
             self._judge.reset(goal[0])
             self._checks = 0
             self._status = None
 
-    def _detect(self, image: np.ndarray, description: str) -> tuple[Detection, float]:
+    def _detect(
+        self, image: np.ndarray, descriptions: list[str]
+    ) -> tuple[dict[str, Detection], float]:
         start = perf_counter()
-        detection = self._detector.detect(image, description)
-        return detection, (perf_counter() - start) * 1000.0
+        detections = self._detector.detect_all(image, descriptions)
+        latency_ms = (perf_counter() - start) * 1000.0
+        return dict(zip(descriptions, detections, strict=True)), latency_ms
 
     def _tick(self) -> None:
         if self._pending is not None:
@@ -159,15 +179,16 @@ class ArrivalNode(Node):
             self._goal,
             size,
             stamp.sec + stamp.nanosec * 1e-9,
-            self._worker.submit(self._detect, image, self._goal[0]),
+            self._worker.submit(self._detect, image, [self._goal[0], *self._next]),
         )
 
     def _finish_check(self, size: tuple[int, int], image_stamp: float, future: Future[Any]) -> None:
         try:
-            detection, latency_ms = future.result()
+            detections, latency_ms = future.result()
         except Exception as exc:
             self.get_logger().error(f"arrival check failed: {exc}")
             return
+        detection = detections.pop(self._goal[0])
         distance = self._camera.distance(detection.box, *size)
         bearing = self._camera.bearing(detection.box)
         near = self._judge.update(
@@ -195,11 +216,23 @@ class ArrivalNode(Node):
                 "bearing_rad": round(bearing, 3),
                 "image_stamp": image_stamp,
                 "box": [round(v, 3) for v in detection.box],
+                "others": self._others(detections, size),
             }
         )
         self._status_pub.publish(msg)
         if msg.success:
             self._status = msg
+
+    def _others(self, detections: dict[str, Detection], size: tuple[int, int]) -> dict[str, float]:
+        """The later goals that are in view too, with their scores."""
+
+        config = self._judge.config
+        return {
+            goal: round(detection.score, 3)
+            for goal, detection in detections.items()
+            if detection.score >= config.min_score
+            and config.min_m <= self._camera.distance(detection.box, *size) < math.inf
+        }
 
     def destroy_node(self) -> None:
         self._worker.shutdown(wait=False, cancel_futures=True)
