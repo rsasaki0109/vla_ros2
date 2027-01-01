@@ -134,6 +134,7 @@ class TestExplore(unittest.TestCase):
         self._until(lambda: self.status.get("explore") is not None)
         first = self.status["explore"]
         self.assertEqual(self.status["state"], "exploring")
+        self.assertEqual(self.status["sure_score"], 0.45)
         self.assertLess(math.dist(first, (1.0, 2.0)), 8.0)
         self.assertGreater(math.dist(first, (1.0, 2.0)), 1.0)
 
@@ -148,6 +149,7 @@ class TestExplore(unittest.TestCase):
         self.assertIsNone(self.status["explore"])
         self._until(lambda: bool(self.instructions), score=0.5)
         self.assertEqual(self.status["state"], "driving")
+        self.assertEqual(self.status["sure_score"], 0.0)
         self.assertFalse(self.dry_explored)
 
     def test_goes_back_to_the_best_doubtful_sight(self) -> None:

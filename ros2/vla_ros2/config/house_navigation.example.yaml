@@ -31,6 +31,7 @@ vla_arrival_node:
     instruction_msg_type: vla_instruction
     task_status_topic: /house/task_status
     odom_topic: /house/odom
+    search_status_topic: /house/search_status
     camera_height_m: 0.4
     camera_horizontal_fov_rad: 1.9
     near_m: 1.5

@@ -156,6 +156,8 @@ class ArrivalJudge:
         self._followed = 0  # the same, counting also what is only perhaps the object
         self._missed = 0  # checks since then; one does not matter
         self._last_m = math.inf
+        self._sure = 0  # sights since it came into view that scored enough
+        self._doubted = False  # it came near something, but without enough such sights
         self.seen = False  # in the latest check
         self.maybe = False  # perhaps, further away: the score alone is too low to be sure
 
@@ -164,11 +166,18 @@ class ArrivalJudge:
         return self.phase == "arrived"
 
     def update(
-        self, score: float, distance_m: float, *, bearing: float = 0.0, pose: Pose | None = None
+        self,
+        score: float,
+        distance_m: float,
+        *,
+        bearing: float = 0.0,
+        pose: Pose | None = None,
+        sure_score: float = 0.0,
     ) -> bool:
         """Add one check; returns whether this one says that the object is near.
 
-        ``pose`` is where the robot was when the image was taken.
+        ``pose`` is where the robot was when the image was taken. ``sure_score`` is for a robot that
+        does not drive to the object but only passes by: two sights on the way must have this score.
         """
 
         self.seen = score >= self.config.min_score and (self.config.min_m <= distance_m < math.inf)
@@ -178,6 +187,12 @@ class ArrivalJudge:
         near = self.seen and distance_m < self.config.near_m
         if self.arrived:
             return near
+        # It stopped beside what it doubted, or has passed it: that was no approach.
+        passed = self._missed > 0 and not (self.seen or self.maybe)
+        if self._doubted and (sure_score <= 0 or passed):
+            self._doubted = False
+            self.phase = "searching"
+            self.consecutive = self._far = self._followed = 0
         self._far = self._far + 1 if self.seen and not near else 0
         # A doubtful object must come near without a jump: that would be another object.
         steady = abs(distance_m - self._last_m) <= self.config.max_step_m
@@ -187,13 +202,17 @@ class ArrivalJudge:
         if self.seen or self.maybe:
             self._followed = (self._followed + 1 if steady else 1) if self.maybe else 0
             self._missed, self._last_m = 0, distance_m
+            self._sure += score >= sure_score
         else:
             self._missed += 1
             if self._missed > 1:
-                self._followed, self._last_m = 0, math.inf
+                self._followed, self._last_m, self._sure = 0, math.inf, 0
         self.consecutive = self.consecutive + 1 if near and self.phase == "approaching" else 0
         if self.consecutive >= self.config.required_consecutive:
-            self.phase = "arrived"
+            if sure_score <= 0 or self._sure >= self.config.required_consecutive:
+                self.phase = "arrived"
+            else:
+                self._doubted = True
         if pose is not None:
             if self._near_start.update(pose, score, distance_m, bearing):
                 self.phase = "arrived"

@@ -52,6 +52,9 @@ class ArrivalNode(Node):
         # With odometry, on the same clock as the images, the robot can also find that it was at its
         # goal from the start. Without it (empty), something near from the start never counts.
         self.declare_parameter("odom_topic", "")
+        # Status of vla_goal_search_node, for when it explores (empty: it does not). While Nav2
+        # takes the robot elsewhere, what it passes must score higher to count as the goal.
+        self.declare_parameter("search_status_topic", "")
         # The camera must look straight ahead. Both are required: a wrong one gives wrong distances.
         self.declare_parameter("camera_height_m", 0.0)
         self.declare_parameter("camera_horizontal_fov_rad", 0.0)
@@ -88,6 +91,7 @@ class ArrivalNode(Node):
         self._image_received_at = -math.inf
         self._goal = ("", "")  # instruction, task_id
         self._next: list[str] = []  # later goals, which it may see on the way
+        self._sure_score = 0.0
         self._checks = 0
         self._status: VLATaskStatusMsg | None = None  # the arrival, for repeating it
         self._last_check_at = -math.inf
@@ -102,6 +106,10 @@ class ArrivalNode(Node):
                 str(value("odom_topic")),
                 lambda msg: self._poses.add(odometry_to_pose(msg)),
                 10,
+            )
+        if str(value("search_status_topic")):
+            self.create_subscription(
+                String, str(value("search_status_topic")), self._search_cb, status_qos(10)
             )
         instruction_topic = str(value("instruction_topic"))
         if str(value("instruction_msg_type")) == "vla_instruction":
@@ -134,8 +142,14 @@ class ArrivalNode(Node):
             self._goal = goal
             self._next = _next_goals(metadata_json)
             self._judge.reset(goal[0])
+            self._sure_score = 0.0
             self._checks = 0
             self._status = None
+
+    def _search_cb(self, msg: String) -> None:
+        status = json.loads(msg.data)
+        if (status.get("goal", "").strip(), status.get("task_id")) == self._goal:
+            self._sure_score = float(status.get("sure_score", 0.0))
 
     def _detect(
         self, image: np.ndarray, descriptions: list[str]
@@ -192,7 +206,11 @@ class ArrivalNode(Node):
         distance = self._camera.distance(detection.box, *size)
         bearing = self._camera.bearing(detection.box)
         near = self._judge.update(
-            detection.score, distance, bearing=bearing, pose=self._poses.at(image_stamp)
+            detection.score,
+            distance,
+            bearing=bearing,
+            pose=self._poses.at(image_stamp),
+            sure_score=self._sure_score,
         )
         self._checks += 1
 

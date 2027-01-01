@@ -285,6 +285,8 @@ class GoalSearchNode(Node):
             "goal": self._goal.text,
             "task_id": self._goal.task_id,
             "explore": self._place,
+            # For vla_arrival_node: what an arrival takes at present.
+            "sure_score": self._sure_score if self._search.state == "exploring" else 0.0,
         }
         self._status_pub.publish(String(data=json.dumps(status)))
 
