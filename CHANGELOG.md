@@ -29,6 +29,8 @@ All notable changes to `vla_ros2` are documented here.
   those in view (`others`), and `vla_goal_search_node` with `explore: true` uses them.
 - `vla_arrival_node` with `search_status_topic` asks for two clear sights while the robot explores, so that it
   does not stop at something similar that it only passes.
+- `vla_goal_search_node` with `explore` goes to where it lost a goal on the way before it looks elsewhere.
+- `vla_goal_search_node` no longer stops exploring for good when `vla_detour_node` is still driving around something.
 - `vla_cpp`: Evo-1 GGUFs (`model: evo1`), checked in the LIBERO simulator through ROS 2
   (`libero_evo1.example.yaml`, `libero_ros2_bridge.py --binary-gripper`).
 - `vla_cpp`: `vision_gguf` encodes the images on OpenVINO (`[vla-cpp-openvino]`,

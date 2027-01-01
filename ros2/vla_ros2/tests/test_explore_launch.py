@@ -61,8 +61,10 @@ class TestExplore(unittest.TestCase):
         self.instructions: list[VLAInstruction] = []
         self.at = (1.0, 2.0)
         self.wall = math.inf  # as far away as this, all around
+        self.distance: float | None = None  # to what it sees, straight ahead
         self.others: dict[str, float] = {}  # later goals in view
         self.explored: dict | None = None
+        self.detour = False  # vla_detour_node drives around something
         create = self.node.create_subscription
         create(String, "/vla/search_status", self._status_cb, status_qos(10))
         create(String, "/dry/search_status", self._dry_cb, status_qos(10))
@@ -117,13 +119,23 @@ class TestExplore(unittest.TestCase):
                             "seen": score >= 0.15,
                             "image_stamp": now.nanoseconds * 1e-9,
                             "others": self.others,
+                            "distance_m": self.distance,
+                            "bearing_rad": 0.0,
                         }
                     ),
                 )
             )
             place = self.status.get("explore")
             self.detour_pub.publish(
-                String(data=json.dumps({"exploring": place, "explored": self.explored}))
+                String(
+                    data=json.dumps(
+                        {
+                            "state": "detour" if self.detour else "exploring",
+                            "exploring": None if self.detour else place,
+                            "explored": self.explored,
+                        }
+                    )
+                )
             )
             until = time.monotonic() + 0.05
             while time.monotonic() < until:
@@ -152,6 +164,14 @@ class TestExplore(unittest.TestCase):
         self.assertEqual(self.status["sure_score"], 0.0)
         self.assertFalse(self.dry_explored)
 
+    def test_waits_for_a_detour_to_end(self) -> None:
+        self.detour = True
+        self._until(lambda: self.status.get("explore") is not None, text="vase")
+        place = self.status["explore"]
+        later = time.monotonic() + 6.0
+        self._until(lambda: time.monotonic() > later, text="vase")
+        self.assertEqual(self.status["explore"], place)
+
     def test_goes_back_to_the_best_doubtful_sight(self) -> None:
         self.wall = 5.0
         self._until(lambda: self.status.get("explore") is not None, text="sofa")
@@ -172,6 +192,35 @@ class TestExplore(unittest.TestCase):
         self._until(
             lambda: "sofa" in [msg.text for msg in self.instructions], score=0.2, text="sofa"
         )
+
+    def test_goes_to_where_it_lost_the_goal(self) -> None:
+        self.distance = 4.3
+        self._until(
+            lambda: "ball" in [msg.text for msg in self.instructions], score=0.3, text="ball"
+        )
+        # The policy turns away and loses it.
+        self._until(lambda: self.status["explore"] is not None, text="ball")
+        place = self.status["explore"]
+        self.assertAlmostEqual(place[0], 4.0, places=2)  # 1.3 m in front of it
+        self.assertAlmostEqual(place[1], 2.0, places=2)
+
+        # There it must see it clearly: it may have been something else.
+        self.at = (4.0, 2.0)
+        self.explored = {"place": place, "reached": True}
+        self._until(lambda: self.status["state"] in ("looking", "turning"), text="ball")
+        self.assertEqual(self.status["sure_score"], 0.45)
+        self.instructions.clear()
+        self._until(lambda: self.status["explore"] not in (None, place), score=0.3, text="ball")
+        self.assertEqual(self.instructions, [])
+
+        # It goes there only once.
+        self.distance = 1.6
+        self._until(lambda: bool(self.instructions), score=0.5, text="ball")
+        self.assertEqual(self.status["state"], "driving")
+        self.assertEqual(self.status["sure_score"], 0.0)
+        self.at = (2.0, 2.0)
+        self._until(lambda: self.status["explore"] is not None, text="ball")
+        self.assertGreater(math.dist(self.status["explore"], (4.0, 2.0)), 0.5)
 
     def test_first_looks_from_where_it_saw_the_goal_before(self) -> None:
         self.at = (1.0, 2.0)
