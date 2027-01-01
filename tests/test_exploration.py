@@ -114,3 +114,41 @@ def test_ignores_invalid_ranges_and_what_is_outside_its_square() -> None:
     assert explorer.next_place((9.0, 2.0)) is None
     with pytest.raises(ValueError, match="positive"):
         ExplorationConfig(speed=0.0)
+
+
+def test_remembers_a_glass_wall() -> None:
+    """The scanner sees through the wall between the rooms, which is glass here."""
+
+    glass = Explorer()
+    door, walls = WALLS[4:], WALLS[:4]
+    WALLS[:] = walls
+    try:
+        for _ in range(2):  # a later scan does not clear it again
+            _look(glass, 2.0, 2.5)
+            glass.new_goal()
+            glass.looked_around((2.0, 2.5))
+            place = glass.next_place((4.5, 1.5))
+            glass.add_unseen_wall((4.7, 1.5, 0.0))
+            glass.add_unseen_wall((4.7, 3.5, 0.0))
+    finally:
+        WALLS[:] = walls + door
+    assert place is None or place[0] < 5.0
+    assert glass.towards((4.0, 2.5), (8.0, 2.5), 2.0) is None
+
+
+def test_an_unseen_wall_grows_when_it_holds_the_robot_again() -> None:
+    explorer = Explorer()
+    _look(explorer, 2.0, 2.5)
+    lengths = []
+    for y in (2.5, 2.6, 4.0):
+        explorer.add_unseen_wall((3.0, y, 0.0))
+        lengths.append(float(np.ptp(np.argwhere(explorer._walls)[:, 1])) * 0.1)
+    assert lengths == pytest.approx([2.0, 4.0, 8.0], abs=0.15)
+    assert np.ptp(np.argwhere(explorer._walls)[:, 0]) <= 1  # all in one line
+
+
+def test_one_unseen_thing_does_not_close_the_room() -> None:
+    explorer = Explorer()
+    _look(explorer, 2.0, 2.5)
+    explorer.add_unseen_wall((3.0, 2.5, 0.0))
+    assert explorer.towards((2.0, 2.5), (4.5, 2.5), 1.0) is not None

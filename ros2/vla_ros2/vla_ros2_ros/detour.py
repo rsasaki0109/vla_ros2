@@ -28,7 +28,7 @@ from std_msgs.msg import String
 from vla_ros2_msgs.msg import VLAInstruction as VLAInstructionMsg
 from vla_ros2_msgs.msg import VLATaskStatus as VLATaskStatusMsg
 
-from vla_ros2.detour import Pose, PoseHistory, StuckJudge, object_position, stand_off
+from vla_ros2.detour import HeldJudge, Pose, PoseHistory, StuckJudge, object_position, stand_off
 from vla_ros2_ros.converters import odometry_to_pose
 from vla_ros2_ros.qos import instruction_qos, status_qos
 from vla_ros2_ros.spin import spin_node
@@ -79,6 +79,10 @@ class DetourNode(Node):
         self._arrived = False
         self._target: tuple[float, float] | None = None
         self._blocked = False
+        self._clear = True  # nothing near in front, as far as vla_obstacle_stop_node sees
+        self._speed = 0.0  # that Nav2 asks for
+        self._speed_at = -math.inf
+        self._held = HeldJudge()
         self._explore: list[float] | None = None  # the place that vla_goal_search_node wants
         self._explore_at = -math.inf
         self._exploring: list[float] | None = None  # the place that Nav2 drives to
@@ -118,6 +122,8 @@ class DetourNode(Node):
         self.get_logger().info(f"vla_detour_node ready: dry_run={self._dry_run}")
 
     def _pass_on(self, msg: Twist, from_nav: bool) -> None:
+        if from_nav:
+            self._speed, self._speed_at = msg.linear.x, monotonic()
         if from_nav == self._active and self._backing_from is None:
             self._cmd_vel_pub.publish(msg)
 
@@ -157,7 +163,9 @@ class DetourNode(Node):
             self._target = target
 
     def _obstacle_cb(self, msg: String) -> None:
-        self._blocked = json.loads(msg.data).get("state") == "blocked"
+        state = json.loads(msg.data).get("state")
+        self._blocked = state == "blocked"
+        self._clear = state == "clear"
 
     def _search_cb(self, msg: String) -> None:
         self._explore = json.loads(msg.data).get("explore")
@@ -180,6 +188,8 @@ class DetourNode(Node):
                 self._end("took too long")
             elif self._backing_from is not None and pose is not None:
                 self._back_off(self._backing_from, pose, now)
+            elif self._exploring is not None and pose is not None and self._is_held(now, pose):
+                self._end("held")
         elif (
             self._explore is not None
             and now - self._explore_at < 1.0
@@ -222,6 +232,12 @@ class DetourNode(Node):
         self._active = True
         self._started_at = self._backing_at = monotonic()
         self._failures = 0
+        self._speed = 0.0
+        self._held.reset()
+
+    def _is_held(self, now: float, pose: Pose) -> bool:
+        drives = self._clear and now - self._speed_at < 0.5
+        return self._held.update(now, self._speed if drives else 0.0, pose)
 
     def _back_off(self, start: Pose, pose: Pose, now: float) -> None:
         moved = math.hypot(pose.x - start.x, pose.y - start.y)
@@ -294,7 +310,12 @@ class DetourNode(Node):
         self._active = False
         self._backing_from = None
         if self._exploring is not None:
-            self._explored = {"place": self._exploring, "reached": reason == "done"}
+            self._explored = {
+                "place": self._exploring,
+                "reached": reason == "done",
+                # Something that the laser scanner does not see is in the way.
+                "held": reason == "held",
+            }
             self._exploring = None
         if self._handle is not None:
             self._handle.cancel_goal_async()

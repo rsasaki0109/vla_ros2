@@ -83,8 +83,8 @@ Drives in the house:
 
 | Goal, not in view from the start | Reached | Time |
 |---|---|---|
-| "bed" | 18 of 20 | 1 to 4 min |
-| "blue ball" | 16 of 16 | 1 to 3 min |
+| "bed" | 21 of 23 | 1 to 4 min |
+| "blue ball" | 19 of 19 | 1 to 3 min |
 | "refrigerator", from the bedroom side | 2 of 2 | 9 and 12 min |
 
 The refrigerator takes long because it never scores 0.45: the robot first looks everywhere else. With a
@@ -95,13 +95,16 @@ exploring, the robot sometimes stopped at a white sofa instead of the bed.
 `vla_task_sequencer_node` also names the later goals, and `vla_arrival_node` looks for them in the same images;
 for three goals instead of one that takes 2% longer. `vla_goal_search_node` remembers from where it saw each of
 them best. When such a goal comes and is not in view, the robot first goes back there, where a score of 0.15 is
-enough again. In 5 of 6 drives it reached "bed", "blue ball" and "refrigerator" in 4.5 to 7 minutes.
+enough again. In 8 of 9 drives it reached "bed", "blue ball" and "refrigerator" in 4.5 to 7 minutes.
 Without this it was still looking for the refrigerator after 10 minutes.
 
 - It needs `vla_detour_node` with Nav2, a laser scanner that sees all around, and odometry. Their time stamps
   must come from the same clock.
 - Nav2 gets points at most 6 m away (`explore_step_m`), which must be inside its global costmap.
 - It remembers 40 x 40 m around its start, and drifting odometry blurs that.
+- A laser scanner does not see glass. When Nav2 drives on, nothing is in sight and the robot does not move,
+  `vla_detour_node` stops that, and the search remembers a wall there, a longer one each time. That needs
+  odometry that notices when the robot stands still; odometry from slipping wheels does not.
 - It sees only as well as the detector: a white sofa can pass for a bed.
 
 The node publishes turning actions only with `dry_run: false`; like everywhere, the default is `true`.

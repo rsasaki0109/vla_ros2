@@ -117,6 +117,11 @@ class GoalSearchNode(Node):
         self._followed: tuple[float, Pose, Place] | None = None
         self._returned: list[Place] = []  # objects that it has lost and gone to
         self._at_lost = False  # on the way to one, or looking for it there
+        # It could not get to where it saw the goal (and whether it is recalled, not lost), and
+        # tries again after it has looked from elsewhere; once for each goal.
+        self._again: tuple[Place, bool] | None = None
+        self._tried_again = False
+        self._looked_elsewhere = False
         self._place_at = 0.0  # when it was chosen, or vla_detour_node last confirmed it
         if self._search.config.explore:
             x, y, yaw = (float(v) for v in value("scanner_pose"))
@@ -164,6 +169,7 @@ class GoalSearchNode(Node):
             self._recalling = False
             self._returning = False
             self._followed, self._returned, self._at_lost = None, [], False
+            self._again, self._tried_again = None, False
         self._goal = msg
         self._goal_at = monotonic()
 
@@ -232,9 +238,21 @@ class GoalSearchNode(Node):
             self._search.stay()
         elif explored["reached"]:
             self._search.look_again(known=self._recalling)
+            self._looked_elsewhere = True
         elif self._target is not None:
-            self._explorer.avoid(self._target)
+            pose = self._poses.last
+            if explored.get("held") and pose is not None:
+                self.get_logger().info("something that the scanner does not see is in the way")
+                self._explorer.add_unseen_wall((pose.x, pose.y, pose.yaw))
+            self._give_up(self._target)
         self._target = None
+
+    def _give_up(self, target: Place) -> None:
+        if (self._recalling or self._at_lost) and not self._tried_again:
+            self._again, self._tried_again = (target, self._recalling), True
+            self._looked_elsewhere = False
+        else:
+            self._explorer.avoid(target)
 
     def _explore(self, now: float) -> None:
         pose = self._poses.last
@@ -253,8 +271,15 @@ class GoalSearchNode(Node):
             recall, self._recall = self._recall, None
             self._recalling = recall is not None and math.dist(recall, robot) > 0.5
             lost = None if self._recalling else self._lost()
+            following = recall if self._recalling else lost
+            if following is None and not (self._again and self._looked_elsewhere):
+                following = self._explorer.next_place(robot)
+            if following is None and self._again is not None:
+                following, self._recalling = self._again
+                lost = None if self._recalling else following
+                self._again = None
             self._at_lost = lost is not None
-            self._target = recall if self._recalling else lost or self._explorer.next_place(robot)
+            self._target = following
             best = self._sights.get(self._goal.text.strip()) if self._goal is not None else None
             if self._target is not None and self._recalling:
                 x, y = self._target
@@ -278,7 +303,7 @@ class GoalSearchNode(Node):
             if self._returning:
                 self._search.stay()
             else:
-                self._explorer.avoid(self._target)
+                self._give_up(self._target)
             self._target = None
 
     def _lost(self) -> Place | None:
