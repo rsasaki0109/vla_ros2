@@ -7,7 +7,8 @@ when the scans or the commands stop. With ``odom_topic`` it also keeps further a
 such as people, because it may come nearer while the robot brakes.
 
 With ``floor_scan_topic``, from a second scanner that is tilted towards the floor ahead, it also
-stops before a step down or a hole. This needs ``odom_topic``.
+stops before a step down or a hole. This needs ``odom_topic``. What it knows of them goes to
+``floor_points_topic``, so that Nav2 can plan around them.
 
 This is an aid, not a certified safety function: a planar scanner sees only what crosses its plane,
 not a table top above it.
@@ -25,8 +26,8 @@ from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import LaserScan
-from std_msgs.msg import String
+from sensor_msgs.msg import LaserScan, PointCloud2
+from std_msgs.msg import Header, String
 
 from vla_ros2.detour import PoseHistory
 from vla_ros2.floor_drop import FloorDrops, FloorScanner
@@ -37,7 +38,7 @@ from vla_ros2.obstacle_stop import (
     Points,
     scan_points,
 )
-from vla_ros2_ros.converters import odometry_to_pose
+from vla_ros2_ros.converters import odometry_to_pose, points_to_cloud
 from vla_ros2_ros.qos import status_qos
 from vla_ros2_ros.spin import spin_node
 
@@ -66,6 +67,8 @@ class ObstacleStopNode(Node):
         # (radians). Required with floor_scan_topic.
         self.declare_parameter("floor_scanner_pose", [0.0, 0.0, 0.0, 0.0, 0.0])
         self.declare_parameter("max_drop_m", 0.05)  # that the robot can drive down
+        # The floor that it sees (z = 0) and the drops that it remembers (z = -max_drop_m).
+        self.declare_parameter("floor_points_topic", "/vla/floor_points")
         self.declare_parameter("scan_timeout_sec", 0.5)
         self.declare_parameter("command_timeout_sec", 0.6)
         self.declare_parameter("publish_hz", 20.0)
@@ -95,7 +98,11 @@ class ObstacleStopNode(Node):
                 raise ValueError("floor_scan_topic needs odom_topic")
             scanner = FloorScanner(*(float(v) for v in value("floor_scanner_pose")))
             self._drops = FloorDrops(scanner, max_drop_m=float(value("max_drop_m")))
+            self._cloud_pub = self.create_publisher(
+                PointCloud2, str(value("floor_points_topic")), qos_profile_sensor_data
+            )
         self._floor_at = -math.inf
+        self._frame = "odom"
 
         self._poses = PoseHistory()
         self._finder = MovingPoints()
@@ -119,7 +126,7 @@ class ObstacleStopNode(Node):
             self.create_subscription(
                 Odometry,
                 str(value("odom_topic")),
-                lambda msg: self._poses.add(odometry_to_pose(msg)),
+                self._odom_cb,
                 qos_profile_sensor_data,
             )
         self.create_subscription(Twist, str(value("input_topic")), self._command_cb, 10)
@@ -127,6 +134,10 @@ class ObstacleStopNode(Node):
         self._status_pub = self.create_publisher(String, str(value("status_topic")), status_qos(10))
         self.create_timer(1.0 / max(1.0, float(value("publish_hz"))), self._tick)
         self.get_logger().info("vla_obstacle_stop_node ready")
+
+    def _odom_cb(self, msg: Odometry) -> None:
+        self._poses.add(odometry_to_pose(msg))
+        self._frame = msg.header.frame_id or self._frame
 
     def _scan_cb(self, msg: LaserScan) -> None:
         ranges = np.asarray(msg.ranges, dtype=np.float64)
@@ -159,6 +170,8 @@ class ObstacleStopNode(Node):
             msg.range_max,
         )
         self._floor_at = monotonic()
+        header = Header(stamp=msg.header.stamp, frame_id=self._frame)
+        self._cloud_pub.publish(points_to_cloud(self._drops.cloud(), header))
 
     def _find_moving(self, msg: LaserScan, ranges: np.ndarray, points: Points) -> Points | None:
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9

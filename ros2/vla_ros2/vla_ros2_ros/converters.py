@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 from builtin_interfaces.msg import Time
 from nav_msgs.msg import Odometry
-from sensor_msgs.msg import Image
+from sensor_msgs.msg import Image, PointCloud2, PointField
 from std_msgs.msg import Header
 from vla_ros2_msgs.msg import VLAAction as VLAActionMsg
 from vla_ros2_msgs.msg import VLAActionChunk as VLAActionChunkMsg
@@ -42,6 +42,25 @@ def odometry_to_pose(msg: Odometry) -> Pose:
     p, q = msg.pose.pose.position, msg.pose.pose.orientation
     yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
     return Pose(msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9, p.x, p.y, yaw)
+
+
+def points_to_cloud(points: np.ndarray, header: Header) -> PointCloud2:
+    """Rows of x, y, z."""
+
+    data = np.asarray(points, dtype="<f4").reshape(-1, 3)
+    return PointCloud2(
+        header=header,
+        height=1,
+        width=len(data),
+        fields=[
+            PointField(name=name, offset=4 * i, datatype=PointField.FLOAT32, count=1)
+            for i, name in enumerate("xyz")
+        ],
+        point_step=12,
+        row_step=12 * len(data),
+        data=data.tobytes(),
+        is_dense=True,
+    )
 
 
 def _header(stamp: Time, frame_id: str | None = None) -> Header:

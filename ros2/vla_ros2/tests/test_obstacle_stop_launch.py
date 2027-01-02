@@ -11,6 +11,7 @@ from pathlib import Path
 
 import launch
 import launch_testing.actions
+import numpy as np
 import pytest
 import rclpy
 from geometry_msgs.msg import Twist
@@ -18,7 +19,7 @@ from launch.actions import SetEnvironmentVariable
 from launch_ros.actions import Node
 from nav_msgs.msg import Odometry
 from rclpy.qos import qos_profile_sensor_data
-from sensor_msgs.msg import LaserScan
+from sensor_msgs.msg import LaserScan, PointCloud2
 from std_msgs.msg import String
 from vla_ros2_ros.qos import status_qos
 
@@ -51,6 +52,7 @@ def generate_test_description() -> launch.LaunchDescription:
                         "input_topic": "/floor/cmd_vel_raw",
                         "cmd_vel_topic": "/floor/cmd_vel",
                         "status_topic": "/floor/status",
+                        "floor_points_topic": "/floor/points",
                     }
                 ],
             ),
@@ -181,6 +183,10 @@ class TestObstacleStop(unittest.TestCase):
         self.node.create_subscription(Twist, "/floor/cmd_vel", out.append, 10)
         commands = self.node.create_publisher(Twist, "/floor/cmd_vel_raw", 10)
         floor_pub = self.node.create_publisher(LaserScan, "/floor_scan", qos_profile_sensor_data)
+        clouds: list[PointCloud2] = []
+        self.node.create_subscription(
+            PointCloud2, "/floor/points", clouds.append, qos_profile_sensor_data
+        )
         scan = LaserScan(range_min=0.1, range_max=8.0, angle_min=-math.pi)
         scan.angle_increment = math.pi / 90
         scan.ranges = [5.0] * 181
@@ -194,6 +200,7 @@ class TestObstacleStop(unittest.TestCase):
             deadline = time.monotonic() + 15.0
             while time.monotonic() < deadline and [s["state"] for s in states[-3:]] != [state] * 3:
                 odom = Odometry()
+                odom.header.frame_id = "map_of_odom"
                 odom.pose.pose.position.x = x
                 odom.pose.pose.orientation.w = 1.0
                 stamp = self.node.get_clock().now().to_msg()
@@ -217,6 +224,13 @@ class TestObstacleStop(unittest.TestCase):
         x = 0.1
         until("clear", floor_ends=0.8)
         self.assertGreater(states[-1]["drop_points"], 3)
+        # Nav2 gets them too, below the floor.
+        cloud = clouds[-1]
+        self.assertEqual(cloud.header.frame_id, "map_of_odom")
+        points = np.frombuffer(bytes(cloud.data), "<f4").reshape(cloud.width, 3)
+        drops = points[points[:, 2] < -0.01]
+        self.assertEqual(len(drops), states[-1]["drop_points"])
+        self.assertTrue(np.all((drops[:, 0] > 0.8) & (drops[:, 0] < 1.0)))
         x = 0.7
         stopped = until("blocked", floor_ends=0.8)
         self.assertEqual(stopped.linear.x, 0.0)

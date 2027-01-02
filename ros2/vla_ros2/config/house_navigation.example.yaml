@@ -73,6 +73,7 @@ vla_obstacle_stop_node:
     odom_topic: /house/odom
     status_topic: /house/obstacle_stop
     floor_scan_topic: /house/floor_scan
+    floor_points_topic: /house/floor_points
     floor_scanner_pose: [0.09, 0.0, 0.4, 0.0, 0.46]
     robot_radius_m: 0.18
     margin_m: 0.08

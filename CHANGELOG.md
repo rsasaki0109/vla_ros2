@@ -42,6 +42,8 @@ All notable changes to `vla_ros2` are documented here.
 - `vla_obstacle_stop_node` with `floor_scan_topic` stops before a hole or a step down, which it sees with a second
   laser scanner that is tilted towards the floor. The navigation demo has one. In the hospital, the ground below
   the floor is there again.
+- Nav2 drives around holes and steps down in the navigation demo: `vla_obstacle_stop_node` publishes them on
+  `floor_points_topic`, and `house_nav2.example.yaml` has a costmap layer for them.
 - `vla_arrival_node` no longer forgets a clear sight of the goal when the robot stops in front of it after
   exploring; the second one may come then.
 - `vla_cpp`: Evo-1 GGUFs (`model: evo1`), checked in the LIBERO simulator through ROS 2
