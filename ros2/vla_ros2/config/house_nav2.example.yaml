@@ -58,6 +58,7 @@ local_costmap:
       robot_radius: 0.28
       plugins:
       - obstacle_layer
+      - floor_layer
       - inflation_layer
       obstacle_layer:
         plugin: nav2_costmap_2d::ObstacleLayer
@@ -72,6 +73,30 @@ local_costmap:
           clearing: true
           marking: true
           inf_is_valid: true
+      # Holes and steps down, from vla_obstacle_stop_node. They need a layer of their own: the
+      # other scanner looks over them, which would clear them.
+      floor_layer:
+        plugin: nav2_costmap_2d::ObstacleLayer
+        min_obstacle_height: -1.0  # the drops are below the floor; 0 is the default
+        observation_sources: drops floor
+        drops:
+          topic: /house/floor_points
+          sensor_frame: base_link
+          data_type: PointCloud2
+          min_obstacle_height: -1.0
+          max_obstacle_height: -0.01
+          obstacle_max_range: 3.0
+          clearing: false
+          marking: true
+        floor:
+          topic: /house/floor_points
+          sensor_frame: base_link
+          data_type: PointCloud2
+          min_obstacle_height: -0.01
+          max_obstacle_height: 0.01
+          raytrace_max_range: 3.0
+          clearing: true
+          marking: false
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer
         inflation_radius: 0.5
@@ -91,6 +116,7 @@ global_costmap:
       robot_radius: 0.28
       plugins:
       - obstacle_layer
+      - floor_layer
       - inflation_layer
       obstacle_layer:
         plugin: nav2_costmap_2d::ObstacleLayer
@@ -105,6 +131,30 @@ global_costmap:
           clearing: true
           marking: true
           inf_is_valid: true
+      # Holes and steps down, from vla_obstacle_stop_node. They need a layer of their own: the
+      # other scanner looks over them, which would clear them.
+      floor_layer:
+        plugin: nav2_costmap_2d::ObstacleLayer
+        min_obstacle_height: -1.0  # the drops are below the floor; 0 is the default
+        observation_sources: drops floor
+        drops:
+          topic: /house/floor_points
+          sensor_frame: base_link
+          data_type: PointCloud2
+          min_obstacle_height: -1.0
+          max_obstacle_height: -0.01
+          obstacle_max_range: 3.0
+          clearing: false
+          marking: true
+        floor:
+          topic: /house/floor_points
+          sensor_frame: base_link
+          data_type: PointCloud2
+          min_obstacle_height: -0.01
+          max_obstacle_height: 0.01
+          raytrace_max_range: 3.0
+          clearing: true
+          marking: false
       inflation_layer:
         plugin: nav2_costmap_2d::InflationLayer
         inflation_radius: 0.5

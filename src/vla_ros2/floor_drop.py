@@ -53,6 +53,7 @@ class FloorDrops:
         self.min_beams = min_beams
         self.keep_m = keep_m
         self._cells: dict[tuple[int, int], complex] = {}
+        self._floor: Points = np.zeros(0, dtype=np.complex128)  # that the latest scan has seen
 
     def update(
         self,
@@ -87,7 +88,8 @@ class FloorDrops:
         mount = complex(scanner.x, scanner.y)
         on_robot = local * np.exp(1j * scanner.yaw) + mount
         points = on_robot * np.exp(1j * pose.yaw) + complex(pose.x, pose.y)
-        for point in points[floor]:
+        self._floor = points[floor]
+        for point in self._floor:
             self._cells.pop(self._cell(point), None)
         for point in points[self._side_by_side(missing)]:
             self._cells[self._cell(point)] = complex(point)
@@ -100,6 +102,17 @@ class FloorDrops:
         points = np.array(list(self._cells.values()), dtype=np.complex128)
         turned: Points = (points - complex(pose.x, pose.y)) * np.exp(-1j * pose.yaw)
         return turned
+
+    def cloud(self) -> NDArray[np.float32]:
+        """Rows of x, y, z in the frame of the odometry, for a costmap.
+
+        The floor of the latest scan is at 0, and each drop that it remembers at ``-max_drop_m``.
+        """
+
+        points = np.concatenate([self._floor, np.array([*self._cells.values()], np.complex128)])
+        z = np.full(len(points), -self.max_drop_m)
+        z[: len(self._floor)] = 0.0
+        return np.column_stack([points.real, points.imag, z]).astype(np.float32)
 
     def _side_by_side(self, missing: NDArray[np.bool_]) -> NDArray[np.bool_]:
         kept = np.zeros(len(missing), dtype=np.bool_)

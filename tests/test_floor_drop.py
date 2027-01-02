@@ -106,3 +106,21 @@ def test_rejects_impossible_settings() -> None:
         FloorScanner(0.0, 0.0, 0.0, 0.0, 0.5)
     with pytest.raises(ValueError, match="max_drop_m"):
         FloorDrops(SCANNER, max_drop_m=0.0)
+
+
+def test_cloud_tells_the_floor_from_the_drops() -> None:
+    drops = FloorDrops(SCANNER)
+    assert drops.cloud().shape == (0, 3)
+    hole = (1.5, -0.4, 1.9, 0.4)
+    _update(drops, Pose(0.0, 0.8, 0.0, 0.0), _scan(Pose(0.0, 0.8, 0.0, 0.0), hole))
+    cloud = drops.cloud()
+    missing = cloud[cloud[:, 2] < -0.01]
+    assert len(missing) > 3 and np.allclose(missing[:, 2], -0.05)
+    assert np.all((missing[:, 0] > 1.5) & (np.abs(missing[:, 1]) < 0.4))
+    floor = cloud[cloud[:, 2] == 0]
+    assert len(floor) + len(missing) <= len(ANGLES) and np.all(np.abs(floor[:, 1]) > 0.35)
+    # Past the hole: the floor is that of the latest scan, and the drops remain.
+    _update(drops, Pose(1.0, 1.6, 0.0, 0.0), _scan(Pose(1.0, 1.6, 0.0, 0.0), hole))
+    later = drops.cloud()
+    assert np.count_nonzero(later[:, 2] < -0.01) == len(missing)
+    assert np.count_nonzero(later[:, 2] == 0) == len(ANGLES)

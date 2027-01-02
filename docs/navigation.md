@@ -68,13 +68,13 @@ was improved after failures in the hospital ([below](#finding-the-goal)).
 
 | Goal | Start | Reached |
 |---|---|---|
-| "stool", bookstore | the default, or `START="0.4 -3 0"` | 11 of 11 in 0.5 to 2 min |
+| "stool", bookstore | the default, or `START="0.4 -3 0"` | 16 of 16 in 0.5 to 4 min |
 | "glass door", bookstore | `START="0 3 1.57"` | 0 of 5 |
 | "wheelchair", hospital | the default | 11 of 13 in 1 to 2 min |
 | "wheelchair", hospital | `START="0 10 0"`, the lobby | 5 of 6 in 1 to 2 min |
 | "wheelchair", hospital | `START="-5 -14 -1.57"`, a far corridor | 0 of 2 in 7 min |
 | "blue chair", hospital | `START="0 10 0"` | 3 of 3 in 0.5 to 3 min |
-| "blue chair", then "wheelchair" | `START="0 10 0"` | 11 of 12 in 2 to 5 min |
+| "blue chair", then "wheelchair" | `START="0 10 0"` | 16 of 17 in 2 to 9 min |
 
 The three failures with the wheelchair from the first two starts were before the robot went back to where it had
 lost its goal. In the chain, it once stood 0.9 m from the wheelchair and did not take that for an arrival,
@@ -124,16 +124,15 @@ Drives in the house:
 
 | Goal, not in view from the start | Reached | Time |
 |---|---|---|
-| "bed" | 36 of 39 | 1 to 4 min |
+| "bed" | 43 of 48 | 1 to 4 min |
 | "blue ball" | 22 of 22 | 1 to 3 min |
-| "refrigerator", from the bedroom side | 2 of 2 | 9 and 12 min |
+| "refrigerator", from the bedroom side | 3 of 3 | 9 to 12 min |
 
 The refrigerator takes long because it never scores 0.45: the robot first looks everywhere else. With a
 limit of 7 minutes it got there in only 1 of 8 drives. A goal that is in view from the start takes as
 long as before. Before `vla_arrival_node` asked for two clear sights while
-exploring, the robot sometimes stopped at a white sofa instead of the bed. It still can: in one of the last four
-drives it reported the bed while it turned in front of that sofa, 8 m from the bed. During a full turn, low scores
-are enough.
+exploring, the robot sometimes stopped at a white sofa instead of the bed. It still can, as
+it did in two of the last 13 drives, 7 and 8 m from the bed: to the detector, this sofa looks much like a bed.
 
 `vla_task_sequencer_node` also names the later goals, and `vla_arrival_node` looks for them in the same images;
 for three goals instead of one that takes 2% longer. `vla_goal_search_node` remembers from where it saw each of
@@ -259,8 +258,8 @@ or hung on the edge, as it mostly did in the hospital:
 | The same, 10 cm deep | 9 of 18 | 0 of 18 |
 | The closets of the hospital | 14 of 16 | 0 of 16 |
 
-In the other drives it passed the drop or a wall stopped it. In ten drives to goals in the three buildings, the robot
-never took whole floor for a drop.
+In the other drives it passed the drop or a wall stopped it. In 21 drives to goals in the three buildings, the
+robot never took whole floor for a drop.
 
 - The scanner sees the floor only along one line, here 0.9 m ahead of the robot's middle. The node remembers the
   drops that it saw, within 3 m, until it sees floor there. That is why it needs `odom_topic`.
@@ -270,7 +269,7 @@ never took whole floor for a drop.
   line.
 - Floor that does not reflect the laser, such as a black or shiny one, counts as missing. Without a fresh scan the
   robot does not move.
-- It only stops: Nav2 does not know about the drop and may try to cross it again.
+- It only stops. Nav2 can [drive around the drop](#holes) if it gets what the node publishes.
 
 ## Driving around obstacles
 
@@ -299,6 +298,27 @@ yours:
   that node stops the robot.
 - The camera images and the odometry need time stamps from the same clock.
 - What the scanner does not see, Nav2 does not avoid either.
+
+### Holes
+
+With `floor_scan_topic`, `vla_obstacle_stop_node` also publishes the floor that it sees and the drops that it
+remembers, as a point cloud on `/vla/floor_points` (`floor_points_topic`). The configuration for this robot puts
+them into a layer of Nav2's costmaps, so that Nav2 plans around them. The layer has to be a separate one: the
+horizontal scanner looks over a hole and would clear it. The drops are 5 cm below the floor, so the layer needs
+a `min_obstacle_height` below 0.
+
+The simulated robot had a goal behind a hole: 0.5 x 0.6 m, 1.5 x 2 m, or one that left a passage of 0.85 m
+beside a wall. It started from three places.
+
+| | Reached | Fell |
+|---|---|---|
+| Without the layer | 0 of 9 | 0 |
+| With it, while exploring | 8 of 9 | 0 |
+| With it, after the policy got stuck in front of the hole | 9 of 9 | 0 |
+| With it, a hole from wall to wall | no way: 0 of 6 | 0 |
+
+- The robot learns about a hole only from 0.9 m away, and only what its line has crossed. It may have to try a
+  way to find out that it is none. The one drive that failed spent its 60 s on two dead ends.
 
 ## Use the adapter
 
